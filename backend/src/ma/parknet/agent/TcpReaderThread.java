@@ -74,7 +74,7 @@ public class TcpReaderThread implements Runnable {
             }
             Log.info("Connexion TCP fermée par le serveur");
         } catch (IOException | RuntimeException e) {
-            if (!state.isInOutage()) Log.info("Serveur injoignable (" + e.getMessage() + "), nouvel essai dans 3 s");
+            if (!state.isInOutage()) Log.info("Connexion TCP interrompue (" + e.getMessage() + "), nouvel essai dans 3 s");
         }
     }
 

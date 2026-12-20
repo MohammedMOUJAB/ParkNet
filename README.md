@@ -181,6 +181,7 @@ L'ACK d'un ordre `SET_PLACE` est attendu **3 s** (valeur du `TcpServer`).
 > Liste des classes et interfaces qu'un autre lot appelle. **Le nom, le package et la signature ne changent pas** sans la procédure « Modifier un contrat » (§2).
 > Le propriétaire publie d'abord, dans sa première PR, un **squelette qui compile** (classes et méthodes vides) pour que les autres codent contre lui sans attendre.
 > Les signatures ci-dessous sont des propositions à valider. Une fois mergées, **le code (Javadoc) fait foi** et on corrige cette section.
+> **À la frontière entre le Lot B et le Lot C, la charte docs/CHARTE_INTERFACE_B_C.md prévaut** : vocabulaire figé, formes des objets, règles de merge. Les deux lots s'y engagent.
 
 ### 5.1 Qui utilise quoi
 
@@ -256,7 +257,7 @@ Internes au Lot B, que personne d'autre n'appelle : `UdpServer`, `TcpServer`, `A
 
 ### 5.7 Écarts constatés entre les lots (état de `main` au 20/12)
 
-Le contrat de ce README est la référence. Les écarts 1 à 8 empêchent aujourd'hui `main` de compiler (48 erreurs, aucune dans `agent/` ni `common/`). Chaque ligne a un seul responsable.
+Le contrat de ce README et la charte `docs/CHARTE_INTERFACE_B_C.md` sont la référence. Les écarts 1 à 8 empêchent aujourd'hui `main` de compiler (48 erreurs, aucune dans `agent/` ni `common/`). Chaque ligne a un seul responsable.
 
 | # | Écart | Resp. | Correction |
 |---|---|---|---|
