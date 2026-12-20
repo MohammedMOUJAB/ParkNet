@@ -149,11 +149,13 @@ Clés `parkingXX.properties` : `parking.id`, `parking.name`, `parking.city`, `pa
 
 - `event` ∈ `ENTRY`, `EXIT`, `FULL`, `SPACE_AVAILABLE`, `ANOMALY`
 - `action` de `SET_PLACE` ∈ `RESERVE`, `CHECK_IN`, `FREE`
-- Un `SET_PLACE` sans `ACK` après un délai (**5 s** proposé) est considéré comme échoué.
+- Un `SET_PLACE` sans `ACK` après un délai (**3 s**, valeur du `TcpServer`) est considéré comme échoué.
 
 ### 4.5 Types d'historique (`HistoryEntry`)
 
-`ENTREE`, `SORTIE`, `RESERVATION`, `ANNULATION`, `LIBERATION`, `ALERTE_SEUIL`, `COMPLET`, `ANOMALIE`, `AGENT_INACTIF`, `AGENT_RECONNECTE`, `CONNEXION`.
+`ENTREE`, `SORTIE`, `RESERVATION`, `ARRIVEE`, `ANNULATION`, `LIBERATION`, `EXPIRATION`, `ALERTE_SEUIL`, `ALERTE_SEUIL_LEVEE`, `SEUIL_MODIFIE`, `COMPLET`, `PLACES_DISPONIBLES`, `ANOMALIE`, `AGENT_INACTIF`, `AGENT_RECONNECTE`, `CONNEXION`.
+Correspondance avec les événements de l'agent : `ENTRY` → `ENTREE`, `EXIT` → `SORTIE`, `FULL` → `COMPLET`, `SPACE_AVAILABLE` → `PLACES_DISPONIBLES`, `ANOMALY` → `ANOMALIE`.
+Statuts d'une réservation : `ACTIVE`, `UTILISEE`, `LIBEREE`, `ANNULEE`, `EXPIREE` (`EN_ATTENTE` reste interne au serveur). Définitions complètes : README §3.
 Cette liste est la même dans le code, le CSV, l'écran et le rapport.
 
 ### 4.6 Statuts d'un parking
@@ -178,11 +180,13 @@ Toutes les méthodes déclarent `throws RemoteException, ServiceException`. Tous
 
 ### 4.8 API REST (proposition, à valider par B et C)
 
-Format : JSON, en-tête `Authorization: Bearer <token>`, codes HTTP standard (200, 201, 400, 401, 403, 404, **409** pour une place déjà prise).
+Format : JSON, en-tête `Authorization: Bearer <token>`, codes HTTP standard (200, 201, 400, 401, 403, 404, 405, **409** pour une place déjà prise, 413, 503 si l'agent est injoignable).
 
 | Méthode | Route | Rôle requis | Corps / paramètres |
 |---|---|---|---|
-| POST | `/api/login` | aucun | `{username, password}` → `{token, role}` |
+| POST | `/api/login` | aucun | `{username, password}` → `{token, username, role}` |
+| POST | `/api/register` | aucun | `{username, password}` : crée un compte `USER` (le rôle demandé est ignoré) et renvoie la session |
+| POST | `/api/logout` | USER | invalide le jeton |
 | GET | `/api/parkings` | USER | `?q=&city=&available=true` |
 | GET | `/api/parkings/{id}` | USER | détail + chaîne `places` |
 | POST | `/api/reservations` | USER | `{parkingId, place, plate}` |
@@ -190,12 +194,16 @@ Format : JSON, en-tête `Authorization: Bearer <token>`, codes HTTP standard (20
 | POST | `/api/reservations/{id}/cancel` | USER | |
 | POST | `/api/reservations/{id}/checkin` | USER | |
 | POST | `/api/reservations/{id}/release` | USER | |
-| GET | `/api/alerts` | USER | alertes actives |
-| GET | `/api/history?limit=` | ADMIN | |
-| GET | `/api/stats` | ADMIN | taux par parking et global |
+| GET | `/api/alerts` | USER | alertes récentes, champ `active` (le front filtre) |
+| GET | `/api/history` | ADMIN | `?limit=&type=&parkingId=` |
+| GET | `/api/stats` | ADMIN | `{globalOccupancyRate, globalThreshold, parkings:[...]}` |
 | GET | `/api/export/history.csv` | ADMIN | fichier CSV |
+| GET | `/api/export/stats-occupation.csv` | ADMIN | fichier CSV |
 | PUT | `/api/settings/threshold` | ADMIN | `{value}` |
-| GET / POST / DELETE | `/api/users` | ADMIN | gestion des utilisateurs |
+| GET | `/api/users` | ADMIN | liste des utilisateurs |
+| POST | `/api/users` | ADMIN | `{username, password, role}` |
+| PUT | `/api/users/{username}` | ADMIN | `{role}` |
+| DELETE | `/api/users/{username}` | ADMIN | |
 | POST | `/api/parkings/{id}/control` | ADMIN | `{action, seconds}` (démo) |
 
 Les erreurs ont toutes la forme `{ "error": "message lisible" }`.
@@ -227,7 +235,7 @@ Chacun écrit sa partie du rapport (A : agent et threads, B : serveur, synchroni
 7. **Un thread = un nom** (`new Thread(runnable, "udp-sender")`) pour lire les logs.
 8. **Réservation en 3 temps** (cœur du sujet) :
    1. Sous verrou du parking : place `F` ? Si oui, la marquer `PENDING` en mémoire.
-   2. Hors verrou : envoyer `SET_PLACE RESERVE` à l'agent et attendre l'`ACK` (5 s max).
+   2. Hors verrou : envoyer `SET_PLACE RESERVE` à l'agent et attendre l'`ACK` (3 s max).
    3. Sous verrou : `ACK ok` → réservation `ACTIVE`, place `R`. Sinon ou timeout → retirer `PENDING`, renvoyer une erreur propre.
 9. Test d'acceptation : **50 threads sur la même place → 1 succès, 49 refus** (voir §8).
 
@@ -318,7 +326,7 @@ Elle compile sur `main`, elle respecte les contrats du §4, elle est lancée et 
 3. JSON : garder `Json.java` maison, ou passer à Gson.
 4. REST : `com.sun.net.httpserver` (JDK) ou autre. À valider avec le professeur.
 5. Contrats du §4 (formats, routes, interface RMI) : accord ou modifications.
-6. Délai d'`ACK` (5 s) et timeout d'agent (10 s).
+6. Délai d'`ACK` (3 s) et timeout d'agent (10 s).
 7. Convention de langue du code (§1).
 8. Noms des responsables de lot (§5) et jours des réunions.
 9. Liste exacte des fichiers à supprimer du dépôt (§3).
