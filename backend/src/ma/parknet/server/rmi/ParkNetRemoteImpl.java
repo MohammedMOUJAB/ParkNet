@@ -4,7 +4,7 @@ import java.rmi.RemoteException;
 import java.rmi.server.UnicastRemoteObject;
 import java.util.List;
 import ma.parknet.server.model.*;
-import ma.parknet.server.model.User.Role;
+import ma.parknet.server.model.Role;
 import ma.parknet.server.service.*;
 
 /**
@@ -18,14 +18,17 @@ public class ParkNetRemoteImpl extends UnicastRemoteObject implements ParkNetRem
     private final transient ParkingService parkings;
     private final transient ReservationService reservations;
     private final transient HistoryService history;
+    private final transient SettingsService settings;
 
     public ParkNetRemoteImpl(int port, AuthService auth, ParkingService parkings,
-                             ReservationService reservations, HistoryService history) throws RemoteException {
+                             ReservationService reservations, HistoryService history,
+                             SettingsService settings) throws RemoteException {
         super(port);
         this.auth = auth;
         this.parkings = parkings;
         this.reservations = reservations;
         this.history = history;
+        this.settings = settings;
     }
 
     private static boolean isAdmin(User u) { return u.role() == Role.ADMIN; }
@@ -71,6 +74,6 @@ public class ParkNetRemoteImpl extends UnicastRemoteObject implements ParkNetRem
 
     public List<HistoryEntry> history(String token, int limit) throws ServiceException {
         auth.requireAdmin(token);
-        return history.listEntries(null, null, Math.max(1, Math.min(limit, 1000)));
+        return history.listEntries(null, null, Math.max(1, Math.min(limit, settings.get(SettingsService.HISTORY_RMI_MAX))));
     }
 }

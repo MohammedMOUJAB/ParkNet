@@ -77,11 +77,16 @@ export function levelOf(status: ParkingStatus): 'ok' | 'warn' | 'danger' | 'off'
 }
 
 export const typeLabels: Record<string, string> = {
-  ENTREE: 'Entrée', SORTIE: 'Sortie', RESERVATION: 'Réservation', ANNULATION: 'Annulation',
-  LIBERATION: 'Libération', ALERTE_SEUIL: 'Alerte de seuil', COMPLET: 'Parking complet',
+  ENTREE: 'Entrée', SORTIE: 'Sortie', RESERVATION: 'Réservation', ARRIVEE: 'Arrivée',
+  ANNULATION: 'Annulation', LIBERATION: 'Libération', EXPIRATION: 'Réservation expirée',
+  ALERTE_SEUIL: 'Alerte de seuil', ALERTE_SEUIL_LEVEE: 'Fin d’alerte de seuil', SEUIL_MODIFIE: 'Seuil modifié',
+  COMPLET: 'Parking complet', PLACES_DISPONIBLES: 'Places de nouveau disponibles',
   ANOMALIE: 'Anomalie capteur', AGENT_INACTIF: 'Agent inactif', AGENT_RECONNECTE: 'Agent reconnecté',
-  CONNEXION: 'Connexion',
+  CONNEXION: 'Connexion', PARAMETRE_MODIFIE: 'Réglage modifié',
 };
+
+/** Types d'historique (enum HistoryType du serveur), dans l'ordre du filtre de la page Historique. */
+export const historyTypes = Object.keys(typeLabels);
 
 /** Le message d'une alerte répète parfois le libellé de son type : on évite le doublon à l'écran. */
 export const alertDetail = (type: string, message: string) =>

@@ -1,21 +1,24 @@
 import { useState } from 'react';
-import type { Parking } from '../api';
-import { Icon, level } from '../ui';
+import type { ParkingInfo } from '../api';
+import { Icon, levelOf, statusLabels } from '../ui';
 import { CountUp, Lane } from '../anim';
 
-export function Dashboard({ parkings }: { parkings: Parking[] }) {
+export function Dashboard({ parkings: data }: { parkings?: ParkingInfo[] }) {
+  const parkings = data ?? [];
   const [q, setQ] = useState('');
   const [city, setCity] = useState('');
   const [avail, setAvail] = useState('');
 
-  const online = parkings.filter(p => p.online);
-  const sum = (f: (p: Parking) => number) => online.reduce((a, p) => a + f(p), 0);
+  const isOnline = (p: ParkingInfo) => p.status !== 'INACTIF';
+  const online = parkings.filter(isOnline);
+  const sum = (f: (p: ParkingInfo) => number) => online.reduce((a, p) => a + f(p), 0);
   const cities = [...new Set(parkings.map(p => p.city))].sort();
   const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const shown = parkings.filter(p =>
-    (!q || norm(`${p.id} ${p.name} ${p.city} ${p.address}`).includes(norm(q))) &&
+    (!q || norm(`${p.parkingId} ${p.name} ${p.city} ${p.address}`).includes(norm(q))) &&
     (!city || p.city === city) &&
-    (!avail || (avail === 'free' ? p.online && p.available > 0 : avail === 'full' ? p.online && p.available === 0 : !p.online)));
+    (!avail || (avail === 'free' ? isOnline(p) && p.availablePlaces > 0
+      : avail === 'full' ? isOnline(p) && p.availablePlaces === 0 : !isOnline(p))));
 
   return (
     <>
@@ -23,12 +26,12 @@ export function Dashboard({ parkings }: { parkings: Parking[] }) {
         <h1>Tableau de bord</h1>
         <p>{online.length} parking{online.length > 1 ? 's' : ''} en ligne sur {parkings.length}</p>
       </header>
-      <Lane rate={sum(p => p.total) ? sum(p => p.total - p.available) * 100 / sum(p => p.total) : 0} />
+      <Lane rate={sum(p => p.totalPlaces) ? sum(p => p.totalPlaces - p.availablePlaces) * 100 / sum(p => p.totalPlaces) : 0} />
       <div className="kpis">
-        <div className="kpi hero"><span>Places disponibles</span><strong><CountUp value={sum(p => p.available)} /></strong></div>
-        <div className="kpi"><span>Places au total</span><strong><CountUp value={sum(p => p.total)} /></strong></div>
-        <div className="kpi"><span>Places occupées</span><strong><CountUp value={sum(p => p.occupied)} /></strong></div>
-        <div className="kpi"><span>Places réservées</span><strong><CountUp value={sum(p => p.reserved)} /></strong></div>
+        <div className="kpi hero"><span>Places disponibles</span><strong><CountUp value={sum(p => p.availablePlaces)} /></strong></div>
+        <div className="kpi"><span>Places au total</span><strong><CountUp value={sum(p => p.totalPlaces)} /></strong></div>
+        <div className="kpi"><span>Places occupées</span><strong><CountUp value={sum(p => p.occupiedPlaces)} /></strong></div>
+        <div className="kpi"><span>Places réservées</span><strong><CountUp value={sum(p => p.reservedPlaces)} /></strong></div>
       </div>
       <div className="filters">
         <label className="search"><Icon name="search" size={18} />
@@ -46,27 +49,25 @@ export function Dashboard({ parkings }: { parkings: Parking[] }) {
         </select>
       </div>
       {shown.length === 0 && (
-        <div className="empty">{parkings.length ? 'Aucun parking ne correspond à ces filtres.' : 'Aucun parking connu. Démarrez au moins un agent.'}</div>
+        <div className="empty">{data === undefined ? 'Chargement des parkings…' : parkings.length ? 'Aucun parking ne correspond à ces filtres.' : 'Aucun parking connu. Démarrez au moins un agent.'}</div>
       )}
       <div className="cards">
         {shown.map((p, idx) => {
-          const lv = !p.online ? 'off' : level(p.occupancyRate, p.threshold);
+          const lv = levelOf(p.status);
           return (
-            <a key={p.id} className={'card parking ' + lv} href={'#/parking/' + p.id} style={{ ['--d' as string]: idx * 90 + 'ms' }}>
+            <a key={p.parkingId} className={'card parking ' + lv} href={'#/parking/' + encodeURIComponent(p.parkingId)} style={{ ['--d' as string]: idx * 90 + 'ms' }}>
               <div className="card-top">
                 <div>
-                  <small>{p.id}</small>
+                  <small>{p.parkingId}</small>
                   <h3>{p.name}</h3>
                   <div className="loc"><Icon name="pin" size={15} />{p.city} · {p.address}</div>
                 </div>
-                <span className={'badge ' + lv}>
-                  {!p.online ? 'Agent inactif' : p.available === 0 ? 'Complet' : lv === 'warn' ? 'Presque complet' : 'Disponible'}
-                </span>
+                <span className={'badge ' + lv}>{statusLabels[p.status]}</span>
               </div>
-              <div className="big"><strong><CountUp value={p.available} /></strong><span>places libres sur {p.total}</span></div>
+              <div className="big"><strong><CountUp value={p.availablePlaces} /></strong><span>places libres sur {p.totalPlaces}</span></div>
               <div className="bar"><i style={{ width: p.occupancyRate + '%' }} /></div>
               <div className="card-foot">
-                <span>{p.occupied} occupées</span><span>{p.reserved} réservées</span><b><CountUp value={p.occupancyRate} decimals={1} suffix=" %" /></b>
+                <span>{p.occupiedPlaces} occupées</span><span>{p.reservedPlaces} réservées</span><b><CountUp value={p.occupancyRate} decimals={1} suffix=" %" /></b>
               </div>
             </a>
           );
