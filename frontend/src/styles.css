@@ -99,8 +99,10 @@ main { flex: 1; min-width: 0; padding: 26px 34px 60px; }
 .badge.ok, .badge.status-ACTIVE { background: #dcf9f0; color: #06654f; }
 .badge.warn { background: #fdf0d2; color: #7d5205; }
 .badge.danger { background: #fde3e6; color: #9f1d2b; }
-.badge.off, .badge.status-CANCELLED, .badge.status-EXPIRED { background: #e9edf2; color: #5d6e85; }
-.badge.status-IN_USE { background: var(--navy); color: #fff; }
+.badge.off, .badge.status-ANNULEE, .badge.status-LIBEREE { background: #e9edf2; color: #5d6e85; }
+.badge.status-ARRIVEE { background: var(--navy); color: #fff; }
+.badge.info { background: #e8f1f8; color: var(--navy-2); }
+.badge.big-badge { font-size: 14px; padding: 7px 16px; }
 .big { display: flex; align-items: baseline; gap: 10px; }
 .big strong { font-size: 46px; line-height: 1; letter-spacing: -2px; font-variant-numeric: tabular-nums; }
 .big span { color: var(--muted); font-size: 13px; }
@@ -199,6 +201,26 @@ form.inline.wrap { flex-wrap: wrap; }
   main { padding: 18px 16px 50px; }
   .cards, .agents { grid-template-columns: 1fr; }
 }
+
+/* Alertes, onglets d'administration, bandeau d'alerte */
+.nav-badge { margin-left: auto; font-style: normal; font-size: 11px; font-weight: 700; min-width: 20px; text-align: center; padding: 1px 6px; border-radius: 99px; background: var(--red); color: #fff; }
+.alert-strip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 11px 15px; margin-bottom: 18px; border-radius: 12px; border: 1px solid #f4e0b1; background: #fff8e9; color: #7d5205; transition: filter .15s; }
+.alert-strip.danger { border-color: #f7cdd1; background: #fff1f2; color: #9f1d2b; }
+.alert-strip:hover { filter: brightness(.97); }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+.tabs a { padding: 10px 16px; font-weight: 600; color: var(--muted); border-bottom: 3px solid transparent; margin-bottom: -1px; transition: color .15s; }
+.tabs a:hover { color: var(--text); }
+.tabs a.active { color: var(--navy); border-bottom-color: var(--mint); }
+.toolbar { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.toolbar .filters { margin-bottom: 0; }
+.toolbar > .muted { align-self: center; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 22px; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 500; cursor: pointer; }
+.check input { width: 17px; height: 17px; accent-color: var(--teal); }
+.notif-side { align-items: flex-end; gap: 4px; }
+.notif.ended { border-left-color: #c3ceda; opacity: .75; }
+.toast small { opacity: .7; margin-top: 2px; }
+.muted.tight { margin-top: 10px; }
 
 /* =====================================================================
    ANIMATIONS ParkNet
@@ -351,3 +373,8 @@ form.inline.wrap { flex-wrap: wrap; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Basculer entre connexion et création de compte */
+.login-form .switch { margin-top: 16px; text-align: center; color: var(--muted); font-size: 14px; }
+.login-form .switch .btn.link { padding: 0; font-weight: 600; cursor: pointer; }
+.login-form .switch .btn.link:hover { text-decoration: underline; }
