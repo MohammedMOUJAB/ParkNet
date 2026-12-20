@@ -1,32 +1,53 @@
+// Tous les appels au serveur passent par ce fichier (README §5.6).
+// Une fonction par route du cadrage §4.8, nommée comme la méthode de service correspondante.
+
 export type Role = 'ADMIN' | 'USER';
-export interface Session { token: string; username: string; role: Role; wsPort: number }
-export interface Parking {
-  id: string; name: string; city: string; address: string;
-  total: number; available: number; occupied: number; reserved: number;
-  occupancyRate: number; online: boolean; threshold: number; alerting: boolean;
-  lastSeen: number; places: string;
+export type ParkingStatus = 'EN_LIGNE' | 'COMPLET' | 'ALERTE_SEUIL' | 'INACTIF';
+export type ReservationStatus = 'ACTIVE' | 'ANNULEE' | 'LIBEREE';
+/** F libre, O occupée (capteur), R réservée, U utilisée (réservation honorée). */
+export type PlaceState = 'F' | 'O' | 'R' | 'U';
+export type AgentAction = 'OUTAGE' | 'ANOMALY' | 'FILL' | 'EMPTY' | 'AUTO';
+
+/** Le serveur renvoie soit des millisecondes, soit un texte ISO-8601 selon le modèle. */
+export type Instant = number | string;
+
+export interface Session { token: string; username: string; role: Role }
+
+export interface ParkingInfo {
+  parkingId: string; name: string; city: string; address: string;
+  totalPlaces: number; occupiedPlaces: number; availablePlaces: number; reservedPlaces: number;
+  occupancyRate: number; status: ParkingStatus; threshold: number; lastSeen: number; places: string;
 }
-export type Status = 'PENDING' | 'ACTIVE' | 'IN_USE' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED';
 export interface Reservation {
   id: string; parkingId: string; place: number; username: string; plate: string;
-  createdAt: number; expiresAt: number; status: Status;
+  status: ReservationStatus; createdAt: Instant; expiresAt: Instant;
 }
-export interface Notif { id: number; time: number; type: string; parkingId: string; message: string }
-export interface HistoryEntry { time: number; type: string; parkingId: string; username: string; message: string }
+export interface HistoryEntry { time: Instant; type: string; parkingId: string; username: string; message: string }
+export interface Alert { time: Instant; type: string; parkingId: string; message: string; active: boolean }
 export interface UserRow { username: string; role: Role }
+export interface Stats { globalOccupancyRate: number; globalThreshold: number; parkings: ParkingInfo[] }
+
+// ---------------------------------------------------------------- session
 
 const KEY = 'parknet.session';
+
 export function loadSession(): Session | null {
   try { return JSON.parse(sessionStorage.getItem(KEY) ?? 'null'); } catch { return null; }
 }
+
 export function saveSession(s: Session | null) {
-  if (s) sessionStorage.setItem(KEY, JSON.stringify(s)); else sessionStorage.removeItem(KEY);
+  try {
+    if (s) sessionStorage.setItem(KEY, JSON.stringify(s)); else sessionStorage.removeItem(KEY);
+  } catch { /* stockage indisponible (navigation privée) : la session reste en mémoire dans App */ }
 }
 
-let onUnauthorized = () => {};
+let onUnauthorized: () => void = () => {};
+/** App y branche la déconnexion : appelée quand le serveur répond 401 à un utilisateur connecté. */
 export function setUnauthorizedHandler(f: () => void) { onUnauthorized = f; }
 
-async function raw(path: string, method = 'GET', body?: unknown): Promise<Response> {
+// ---------------------------------------------------------------- transport
+
+async function request(path: string, method = 'GET', body?: unknown): Promise<Response> {
   const s = loadSession();
   let res: Response;
   try {
@@ -49,14 +70,88 @@ async function raw(path: string, method = 'GET', body?: unknown): Promise<Respon
   return res;
 }
 
-export const api = <T,>(path: string, method = 'GET', body?: unknown): Promise<T> =>
-  raw(path, method, body).then(r => r.json() as Promise<T>);
+const json = <T,>(path: string, method = 'GET', body?: unknown): Promise<T> =>
+  request(path, method, body).then(r => r.json() as Promise<T>);
 
-export async function download(path: string, filename: string) {
-  const blob = await (await raw(path)).blob();
+/** Télécharge un fichier protégé par le jeton (un simple lien <a> ne peut pas envoyer l'en-tête). */
+async function download(path: string, filename: string) {
+  const blob = await (await request(path)).blob();
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+function query(params: Record<string, string | number | boolean | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '' && v !== false) q.set(k, String(v));
+  const s = q.toString();
+  return s ? '?' + s : '';
+}
+
+// ---------------------------------------------------------------- authentification
+
+export const login = (username: string, password: string) =>
+  json<Session>('login', 'POST', { username, password });
+
+/** Inscription publique : crée un compte USER (jamais ADMIN) et renvoie directement la session. */
+export const register = (username: string, password: string) =>
+  json<Session>('register', 'POST', { username, password });
+
+export const logout = () => json('logout', 'POST', {}).catch(() => undefined);
+
+// ---------------------------------------------------------------- parkings
+
+export const listParkings = () => json<ParkingInfo[]>('parkings');
+
+export const searchParkings = (q: string, city: string, onlyAvailable: boolean) =>
+  json<ParkingInfo[]>('parkings' + query({ q, city, available: onlyAvailable }));
+
+export const getParking = (parkingId: string) =>
+  json<ParkingInfo>('parkings/' + encodeURIComponent(parkingId));
+
+// ---------------------------------------------------------------- réservations
+
+export const reserve = (parkingId: string, place: number, plate: string) =>
+  json<Reservation>('reservations', 'POST', { parkingId, place, plate });
+
+export const listReservations = () => json<Reservation[]>('reservations');
+
+const reservationAction = (id: string, verb: 'cancel' | 'checkin' | 'release') =>
+  json<Reservation>(`reservations/${encodeURIComponent(id)}/${verb}`, 'POST', {});
+
+export const cancel = (reservationId: string) => reservationAction(reservationId, 'cancel');
+export const checkIn = (reservationId: string) => reservationAction(reservationId, 'checkin');
+export const release = (reservationId: string) => reservationAction(reservationId, 'release');
+
+// ---------------------------------------------------------------- alertes, historique, statistiques
+
+export const listAlerts = () => json<Alert[]>('alerts');
+
+export const listEntries = (limit: number, type = '', parkingId = '') =>
+  json<HistoryEntry[]>('history' + query({ limit, type, parkingId }));
+
+export const getStats = () => json<Stats>('stats');
+
+export const exportHistoryCsv = () => download('export/history.csv', 'history.csv');
+export const exportStatsCsv = () => download('export/stats-occupation.csv', 'stats-occupation.csv');
+
+// ---------------------------------------------------------------- administration
+
+export const setGlobalThreshold = (value: number) =>
+  json<{ threshold: number }>('settings/threshold', 'PUT', { value });
+
+export const sendControl = (parkingId: string, action: AgentAction, seconds: number) =>
+  json('parkings/' + encodeURIComponent(parkingId) + '/control', 'POST', { action, seconds });
+
+export const listUsers = () => json<UserRow[]>('users');
+
+export const createUser = (username: string, password: string, role: Role) =>
+  json<UserRow>('users', 'POST', { username, password, role });
+
+export const setUserRole = (username: string, role: Role) =>
+  json<UserRow>('users/' + encodeURIComponent(username), 'PUT', { role });
+
+export const deleteUser = (username: string) =>
+  json('users/' + encodeURIComponent(username), 'DELETE');
