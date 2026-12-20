@@ -1,20 +1,22 @@
 import { useState } from 'react';
-import { api } from '../api';
-import type { Parking, Reservation, Status } from '../api';
+import { cancel, checkIn, release } from '../api';
+import type { ParkingInfo, Reservation, ReservationStatus } from '../api';
 import { fmtDate } from '../ui';
 
-const labels: Record<Status, string> = {
-  PENDING: 'En attente', ACTIVE: 'Active', IN_USE: 'En cours', COMPLETED: 'Terminée', CANCELLED: 'Annulée', EXPIRED: 'Expirée',
+const labels: Record<ReservationStatus, string> = {
+  EN_ATTENTE: 'En attente', ACTIVE: 'Active', UTILISEE: 'En cours', LIBEREE: 'Terminée', ANNULEE: 'Annulée', EXPIREE: 'Expirée',
 };
+const actions = { cancel, checkin: checkIn, release };
 
-export function Reservations({ reservations, parkings, admin, refresh }:
-  { reservations: Reservation[]; parkings: Parking[]; admin: boolean; refresh: () => Promise<void> }) {
+export function Reservations({ reservations: data, parkings, admin, refresh }:
+  { reservations?: Reservation[]; parkings: ParkingInfo[]; admin: boolean; refresh: () => void }) {
+  const reservations = data ?? [];
   const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
 
-  async function act(id: string, action: string) {
+  async function act(id: string, action: keyof typeof actions) {
     setError('');
-    try { await api(`reservations/${id}/${action}`, 'POST', {}); } catch (e) { setError((e as Error).message); }
+    try { await actions[action](id); } catch (e) { setError((e as Error).message); }
     refresh();
   }
 
@@ -28,11 +30,11 @@ export function Reservations({ reservations, parkings, admin, refresh }:
       <div className="filters">
         <select value={filter} onChange={e => setFilter(e.target.value)} aria-label="État">
           <option value="">Tous les états</option>
-          {Object.entries(labels).filter(([k]) => k !== 'PENDING').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          {Object.entries(labels).filter(([k]) => k !== 'EN_ATTENTE').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
       </div>
       {error && <div className="banner">{error}</div>}
-      {rows.length === 0 ? <div className="empty">Aucune réservation. Choisissez une place libre depuis le tableau de bord.</div> : (
+      {data === undefined ? <div className="empty">Chargement…</div> : rows.length === 0 ? <div className="empty">Aucune réservation. Choisissez une place libre depuis le tableau de bord.</div> : (
         <div className="table-wrap"><table>
           <thead><tr>
             <th>N°</th><th>Parking</th><th>Place</th><th>Véhicule</th>{admin && <th>Utilisateur</th>}
@@ -41,7 +43,7 @@ export function Reservations({ reservations, parkings, admin, refresh }:
           <tbody>{rows.map(r => (
             <tr key={r.id}>
               <td><code>{r.id}</code></td>
-              <td>{parkings.find(p => p.id === r.parkingId)?.name ?? r.parkingId}</td>
+              <td>{parkings.find(p => p.parkingId === r.parkingId)?.name ?? r.parkingId}</td>
               <td>{r.place}</td><td>{r.plate}</td>{admin && <td>{r.username}</td>}
               <td>{fmtDate(r.createdAt)}</td>
               <td>
@@ -53,7 +55,7 @@ export function Reservations({ reservations, parkings, admin, refresh }:
                   <button className="btn primary sm" onClick={() => act(r.id, 'checkin')}>Je suis arrivé</button>
                   <button className="btn danger sm" onClick={() => act(r.id, 'cancel')}>Annuler</button>
                 </>}
-                {r.status === 'IN_USE' && <button className="btn primary sm" onClick={() => act(r.id, 'release')}>Libérer la place</button>}
+                {r.status === 'UTILISEE' && <button className="btn primary sm" onClick={() => act(r.id, 'release')}>Libérer la place</button>}
               </td>
             </tr>
           ))}</tbody>

@@ -1,63 +1,67 @@
 package ma.parknet.server.service;
 
 import java.util.*;
-import java.util.function.Consumer;
-import ma.parknet.common.Json;
 import ma.parknet.common.Log;
+import ma.parknet.server.model.Alert;
+import ma.parknet.server.model.HistoryType;
 
-/** Notifications (parking complet, agent inactif, alertes...) + diffusion aux abonnés (patron Observateur). */
+/**
+ * Alertes (parking complet, seuil dépassé, agent inactif, anomalie...).
+ * Le site web les lit par polling (GET /api/alerts toutes les 2 s) : aucun abonné à prévenir (README §4, écart 8).
+ * Appelé par les threads watchdog, tcp-* et udp-receiver ; lu par les threads http-* et RMI.
+ */
 public class NotificationService {
 
-    // Historique des 200 dernières notifications — protégé par synchronized(this)
-    private final Deque<Map<String, Object>> recent = new ArrayDeque<>();
+    // Dernières alertes (au plus alerts.memory.max), la plus récente en tête — protégé par synchronized(this)
+    private final List<Alert> recent = new ArrayList<>();
 
-    // Liste des abonnés — protégée par synchronized(listeners)
-    private final List<Consumer<Map<String, Object>>> listeners = new ArrayList<>();
+    private final SettingsService settings;   // nombre d'alertes gardées en mémoire (alerts.memory.max)
 
-    private long nextId = 1;
-
-    public void subscribe(Consumer<Map<String, Object>> l) {
-        synchronized (listeners) {
-            listeners.add(l);
-        }
+    public NotificationService(SettingsService settings) {
+        this.settings = settings;
     }
 
-    public void publishAlert(String type, String parkingId, String message) {
-        // 1. Construire et stocker la notification
-        Map<String, Object> n;
+    /**
+     * Enregistre une alerte. N'appelle aucun code extérieur : ParkingService peut l'appeler sous le verrou
+     * d'un parking, pour que l'ordre des alertes suive l'ordre des changements d'état.
+     */
+    public void publishAlert(HistoryType type, String parkingId, String message) {
+        int max = settings.get(SettingsService.ALERTS_MEMORY_MAX);
         synchronized (this) {
-            n = Json.obj("id", nextId++, "time", System.currentTimeMillis(),
-                    "type", type, "parkingId", parkingId, "message", message);
-            recent.addFirst(n);
-            if (recent.size() > 200) recent.removeLast();
+            // Une alerte de fin désactive l'alerte de début encore active pour ce parking (README §3).
+            // Alert est immuable : on remplace l'objet par une copie avec active = false.
+            HistoryType start = startOf(type);
+            if (start != null) {
+                for (int i = 0; i < recent.size(); i++) {
+                    Alert a = recent.get(i);
+                    if (a.active() && a.type() == start && Objects.equals(a.parkingId(), parkingId)) {
+                        recent.set(i, new Alert(a.time(), a.type(), a.parkingId(), a.message(), false));
+                    }
+                }
+            }
+            recent.add(0, new Alert(System.currentTimeMillis(), type, parkingId, message, isStart(type)));
+            while (recent.size() > max) recent.remove(recent.size() - 1);
         }
-
         Log.info("NOTIFICATION [" + type + "] " + parkingId + " - " + message);
-
-        // 2. Diffuser aux abonnés — copie de la liste pour éviter de tenir le verrou pendant les appels
-        List<Consumer<Map<String, Object>>> snapshot;
-        synchronized (listeners) {
-            snapshot = new ArrayList<>(listeners);
-        }
-        Map<String, Object> msg = Json.obj("kind", "notification", "data", n);
-        for (Consumer<Map<String, Object>> l : snapshot) {
-            l.accept(msg);
-        }
     }
 
-    /** Signale aux interfaces que l'état a changé. */
-    public void stateChanged() {
-        List<Consumer<Map<String, Object>>> snapshot;
-        synchronized (listeners) {
-            snapshot = new ArrayList<>(listeners);
-        }
-        Map<String, Object> msg = Json.obj("kind", "update");
-        for (Consumer<Map<String, Object>> l : snapshot) {
-            l.accept(msg);
-        }
-    }
-
-    public synchronized List<Map<String, Object>> listAlerts() {
+    /** Les alertes les plus récentes d'abord, champ active compris. */
+    public synchronized List<Alert> listAlerts() {
         return new ArrayList<>(recent);
+    }
+
+    /** Alertes qui restent actives jusqu'à leur alerte de fin. */
+    private static boolean isStart(HistoryType type) {
+        return type == HistoryType.COMPLET || type == HistoryType.ALERTE_SEUIL || type == HistoryType.AGENT_INACTIF;
+    }
+
+    /** Pour une alerte de fin, le type d'alerte qu'elle termine ; null sinon. */
+    private static HistoryType startOf(HistoryType end) {
+        switch (end) {
+            case PLACES_DISPONIBLES: return HistoryType.COMPLET;
+            case ALERTE_SEUIL_LEVEE: return HistoryType.ALERTE_SEUIL;
+            case AGENT_RECONNECTE:   return HistoryType.AGENT_INACTIF;
+            default:                 return null;
+        }
     }
 }

@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import ma.parknet.common.*;
 import ma.parknet.server.model.Reservation;
+import ma.parknet.server.model.ReservationStatus;
 import ma.parknet.server.service.*;
 
 /**
@@ -24,9 +25,11 @@ public class TcpServer implements Runnable, AgentGateway {
 
     private volatile ParkingService parkings;
     private volatile ReservationService reservations;
+    private final SettingsService settings;   // délais d'ACK et d'enregistrement, taille max : lus à chaque usage
 
-    public TcpServer(int port) throws IOException {
+    public TcpServer(int port, SettingsService settings) throws IOException {
         this.server = new ServerSocket(port);
+        this.settings = settings;
     }
 
     public void bind(ParkingService parkings, ReservationService reservations) {
@@ -82,6 +85,7 @@ public class TcpServer implements Runnable, AgentGateway {
     private static class AckWaiter {
         final long reqId;
         Map<String, Object> response = null;   // null = pas encore reçu
+        boolean disconnected = false;          // true = la connexion s'est fermée avant l'ACK
 
         AckWaiter(long reqId) { this.reqId = reqId; }
     }
@@ -95,11 +99,17 @@ public class TcpServer implements Runnable, AgentGateway {
         private PrintWriter out;
         private String parkingId;
 
+        // Instant où cette connexion a pris la place du parking dans connections — protégé par synchronized(connections)
+        private long registeredAt;
+
         // Compteur de requêtes — protégé par synchronized(this)
         private long nextReq = 0;
 
         // Map des requêtes en attente d'ACK — protégée par synchronized(pending)
         private final Map<Long, AckWaiter> pending = new HashMap<>();
+
+        // true dès que la connexion est fermée — protégé par synchronized(pending)
+        private boolean closed = false;
 
         AgentHandler(Socket socket) { this.socket = socket; }
 
@@ -109,7 +119,7 @@ public class TcpServer implements Runnable, AgentGateway {
         }
 
         /**
-         * Envoie un ordre SET_PLACE à l'agent et attend son ACK (3 secondes max).
+         * Envoie un ordre SET_PLACE à l'agent et attend son ACK (agent.ack.timeout.ms, 3 s par défaut).
          * Utilise wait() / notifyAll() — conforme au cours.
          * Règle README §6.3 : pas de verrou tenu pendant l'attente réseau.
          */
@@ -120,7 +130,11 @@ public class TcpServer implements Runnable, AgentGateway {
 
             // 2. Créer le waiter et l'enregistrer
             AckWaiter waiter = new AckWaiter(id);
-            synchronized (pending) { pending.put(id, waiter); }
+            synchronized (pending) {
+                // Connexion déjà fermée : inutile d'attendre 3 s un ACK qui ne viendra jamais
+                if (closed) throw new ServiceException(503, "L'agent s'est déconnecté, réessayez dans un instant");
+                pending.put(id, waiter);
+            }
 
             try {
                 // 3. Envoyer l'ordre à l'agent
@@ -130,9 +144,10 @@ public class TcpServer implements Runnable, AgentGateway {
                         "action", action,
                         "place", place));
 
-                // 4. Attendre la réponse (3 s max) — wait() libère le verrou pendant l'attente
+                // 4. Attendre la réponse (délai réglable) — wait() libère le verrou pendant l'attente
+                long deadline = System.currentTimeMillis() + settings.get(SettingsService.AGENT_ACK_TIMEOUT_MS);
+                Map<String, Object> response;
                 synchronized (waiter) {
-                    long deadline = System.currentTimeMillis() + 3000;
                     while (waiter.response == null) {
                         long remaining = deadline - System.currentTimeMillis();
                         if (remaining <= 0) {
@@ -146,11 +161,17 @@ public class TcpServer implements Runnable, AgentGateway {
                             throw new ServiceException(503, "Opération interrompue");
                         }
                     }
+                    if (waiter.disconnected)
+                        throw new ServiceException(503, "L'agent s'est déconnecté, réessayez dans un instant");
+                    response = waiter.response;
                 }
 
                 // 5. Vérifier le résultat de l'ACK
-                if (!Boolean.TRUE.equals(waiter.response.get("ok")))
-                    throw new ServiceException(409, String.valueOf(waiter.response.get("reason")));
+                if (!Boolean.TRUE.equals(response.get("ok"))) {
+                    Object reason = response.get("reason");
+                    throw new ServiceException(409, reason != null ? String.valueOf(reason)
+                            : "L'agent a refusé l'opération");
+                }
 
             } finally {
                 synchronized (pending) { pending.remove(id); }
@@ -165,8 +186,8 @@ public class TcpServer implements Runnable, AgentGateway {
                 out = new PrintWriter(
                         new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
 
-                // L'agent a 10 secondes pour s'enregistrer
-                socket.setSoTimeout(10_000);
+                // L'agent a agent.register.timeout.seconds pour s'enregistrer
+                socket.setSoTimeout(settings.get(SettingsService.AGENT_REGISTER_TIMEOUT_SECONDS) * 1000);
                 String first = in.readLine();
                 if (first == null || !register(Json.parseObject(first))) return;
                 socket.setSoTimeout(0);
@@ -206,13 +227,18 @@ public class TcpServer implements Runnable, AgentGateway {
                 Log.info("Connexion " + parkingId + " interrompue : " + e.getMessage());
             } finally {
                 if (parkingId != null) {
-                    synchronized (connections) { connections.remove(parkingId); }
+                    synchronized (connections) {
+                        // Ne retirer que SA propre entrée : une nouvelle connexion a pu la remplacer
+                        if (connections.get(parkingId) == this) connections.remove(parkingId);
+                    }
                     Log.info("Agent " + parkingId + " déconnecté (TCP)");
                 }
-                // Débloquer tous les threads en attente d'un ACK
+                // Débloquer tous les threads en attente d'un ACK : ils recevront une erreur 503
                 synchronized (pending) {
+                    closed = true;
                     for (AckWaiter waiter : pending.values()) {
                         synchronized (waiter) {
+                            waiter.disconnected = true;
                             waiter.response = new HashMap<>();
                             waiter.notifyAll();
                         }
@@ -228,19 +254,33 @@ public class TcpServer implements Runnable, AgentGateway {
 
             // Validation du message REGISTER
             if (!Protocol.TYPE_REGISTER.equals(msg.get("type")) || id == null
-                    || !id.matches("[A-Za-z0-9_-]{1,50}") || total < 1 || total > 5000) {
+                    || !id.matches("[A-Za-z0-9_-]{1,50}") || total < 1 || total > settings.get(SettingsService.PARKING_MAX_PLACES)) {
                 send(Json.obj("type", Protocol.TYPE_REJECTED, "reason", "Message REGISTER invalide"));
                 return false;
             }
 
-            // Vérifier qu'aucun agent avec cet ID n'est déjà connecté
+            // Vérifier qu'aucun agent VIVANT avec cet ID n'est déjà connecté.
+            // Une ancienne connexion coupée brutalement (réseau perdu) peut rester ouverte côté serveur :
+            // si le parking ne donne plus signe de vie en UDP (déclaré inactif par le watchdog),
+            // l'ancienne connexion est morte et la nouvelle la remplace.
+            // Exception : une connexion qui vient de s'inscrire n'a pas encore pu passer EN_LIGNE ;
+            // pendant agent.timeout.seconds, elle n'est pas remplaçable (deux REGISTER simultanés).
+            AgentHandler old;
+            long now = System.currentTimeMillis();
+            long graceMs = settings.get(SettingsService.AGENT_TIMEOUT_SECONDS) * 1000L;
             synchronized (connections) {
-                if (connections.containsKey(id)) {
+                old = connections.get(id);
+                if (old != null && (parkings.isOnline(id) || now - old.registeredAt < graceMs)) {
                     send(Json.obj("type", Protocol.TYPE_REJECTED,
                             "reason", "Un agent avec l'identifiant " + id + " est déjà connecté"));
                     return false;
                 }
+                registeredAt = now;
                 connections.put(id, this);
+            }
+            if (old != null) {
+                Log.info("Agent " + id + " : ancienne connexion TCP morte, remplacée par la nouvelle");
+                old.close();
             }
 
             parkingId = id;
@@ -252,7 +292,7 @@ public class TcpServer implements Runnable, AgentGateway {
             List<Object> res = new ArrayList<>();
             for (Reservation r : reservations.activeFor(id)) {
                 res.add(Json.obj("place", r.place,
-                        "state", r.getStatus() == Reservation.Status.IN_USE
+                        "state", r.getStatus() == ReservationStatus.UTILISEE
                                 ? String.valueOf(Protocol.STATE_IN_USE)
                                 : String.valueOf(Protocol.STATE_RESERVED)));
             }

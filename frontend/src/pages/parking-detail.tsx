@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { getParking, reserve } from '../api';
+import { getParking, getParkingThreshold, reserve, setParkingThreshold } from '../api';
 import type { Reservation, Session } from '../api';
 import { usePolling } from '../hooks';
 import { Icon, Modal, fmtTime, levelOf, statusLabels } from '../ui';
@@ -90,6 +90,7 @@ export function ParkingDetail({ parkingId, reservations, session, refresh }:
           ))}
         </div>
       </div>
+      {session.role === 'ADMIN' && <ThresholdCard parkingId={p.parkingId} onSaved={detail.reload} />}
       {place !== null && (
         <Modal title={`Réserver la place ${place}`} onClose={() => setPlace(null)}>
           <form onSubmit={submit}>
@@ -106,5 +107,50 @@ export function ParkingDetail({ parkingId, reservations, session, refresh }:
         </Modal>
       )}
     </>
+  );
+}
+
+/** Seuil d'alerte propre au parking (administrateur) ; sans seuil propre, le parking suit le seuil global. */
+function ThresholdCard({ parkingId, onSaved }: { parkingId: string; onSaved: () => void }) {
+  const [useGlobal, setUseGlobal] = useState(true);
+  const [value, setValue] = useState('');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    getParkingThreshold(parkingId)
+      .then(r => { setUseGlobal(r.threshold === null); setValue(r.threshold === null ? '' : String(r.threshold)); })
+      .catch(e => setMsg({ ok: false, text: (e as Error).message }));
+  }, [parkingId]);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true); setMsg(null);
+    try {
+      const r = await setParkingThreshold(parkingId, useGlobal ? null : Number(value));
+      setMsg({ ok: true, text: r.threshold === null ? 'Le parking suit le seuil global' : `Seuil fixé à ${r.threshold} %` });
+      onSaved();
+    } catch (err) {
+      setMsg({ ok: false, text: (err as Error).message });
+    }
+    setBusy(false);
+  }
+
+  return (
+    <div className="card section" style={{ marginTop: 18 }}>
+      <h3>Seuil d’alerte propre</h3>
+      <form className="inline wrap" onSubmit={save}>
+        <label className="check">
+          <input type="checkbox" checked={useGlobal} onChange={e => { setUseGlobal(e.target.checked); setMsg(null); }} />
+          Utiliser le seuil global
+        </label>
+        <label>Seuil (%)
+          <input type="number" min={1} max={100} step={1} value={value} disabled={useGlobal} required={!useGlobal}
+            onChange={e => { setValue(e.target.value); setMsg(null); }} />
+        </label>
+        <button className="btn primary" disabled={busy}>Enregistrer</button>
+      </form>
+      {msg && <div className={msg.ok ? 'banner ok' : 'form-error'} style={{ marginTop: 12 }} role={msg.ok ? undefined : 'alert'}>{msg.text}</div>}
+    </div>
   );
 }
