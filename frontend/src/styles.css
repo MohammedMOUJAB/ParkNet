@@ -373,3 +373,8 @@ form.inline.wrap { flex-wrap: wrap; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Basculer entre connexion et création de compte */
+.login-form .switch { margin-top: 16px; text-align: center; color: var(--muted); font-size: 14px; }
+.login-form .switch .btn.link { padding: 0; font-weight: 600; cursor: pointer; }
+.login-form .switch .btn.link:hover { text-decoration: underline; }

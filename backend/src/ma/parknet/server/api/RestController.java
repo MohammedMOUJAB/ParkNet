@@ -138,6 +138,7 @@ public class RestController {
         Req r = new Req(ex, ex.getRequestMethod(), seg, bearerToken(ex));
         switch (seg.length == 0 ? "" : seg[0]) {
             case "login" -> login(r);
+            case "register" -> register(r);
             case "logout" -> logout(r);
             case "parkings" -> parkingsRoute(r);
             case "reservations" -> reservationsRoute(r);
@@ -157,8 +158,26 @@ public class RestController {
         allow(r, "POST");
         Map<String, Object> body = body(r.ex);
         String token = auth.login(required(body, "username"), required(body, "password"));
+        sendJson(r.ex, 200, session(token));
+    }
+
+    /**
+     * Inscription publique (sans jeton). Le rôle est toujours USER : le champ « role » éventuellement présent
+     * dans la requête est ignoré, seul un administrateur peut créer ou promouvoir un administrateur.
+     * Le compte est enregistré par AuthService (fichier users.tsv, mot de passe haché), puis connecté aussitôt.
+     */
+    private void register(Req r) throws IOException, ServiceException {
+        allow(r, "POST");
+        Map<String, Object> body = body(r.ex);
+        String username = required(body, "username");
+        String password = required(body, "password");
+        auth.createUser(username, password, Role.USER);
+        sendJson(r.ex, 201, session(auth.login(username, password)));
+    }
+
+    private Map<String, Object> session(String token) throws ServiceException {
         User u = auth.requireUser(token);
-        sendJson(r.ex, 200, Json.obj("token", token, "username", u.username(), "role", String.valueOf(u.role())));
+        return Json.obj("token", token, "username", u.username(), "role", String.valueOf(u.role()));
     }
 
     private void logout(Req r) throws IOException, ServiceException {
