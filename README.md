@@ -21,12 +21,12 @@ parknet/
 │   └─ agents/parking01..04.properties
 ├─ data/                          Fichiers générés à l'exécution (users, historique, CSV)
 ├─ backend/src/ma/parknet/
-│   ├─ common/                    Config, Json, Log, constantes de protocole   [PARTAGÉ]
+│   ├─ common/                    Config, Json, Log, Protocol (constantes)     [PARTAGÉ]
 │   ├─ agent/                     ParkingAgent, ParkingLot                     [LOT A]
 │   ├─ server/
 │   │   ├─ CentralServer.java     Point d'entrée du serveur
 │   │   ├─ model/                 Parking, ParkingInfo, Reservation,
-│   │   │                         HistoryEntry, User (tous Serializable)       [PARTAGÉ]
+│   │   │                         HistoryEntry, Alert, User, enums (Serializable) [PARTAGÉ]
 │   │   ├─ network/               UdpServer, TcpServer, AgentHandler           [LOT B]
 │   │   ├─ service/               ParkingService, ReservationService, AuthService,
 │   │   │                         HistoryService, NotificationService, Watchdog [LOT B]
@@ -170,7 +170,84 @@ Spécification complète (champs, routes, interface RMI) : `DOCUMENT_CADRAGE_PRO
 
 ---
 
-## 5. Règles de concurrence (obligatoires)
+## 5. Composants partagés (noms figés)
+
+> Liste des classes et interfaces qu'un autre lot appelle. **Le nom, le package et la signature ne changent pas** sans la procédure « Modifier un contrat » (§2).
+> Le propriétaire publie d'abord, dans sa première PR, un **squelette qui compile** (classes et méthodes vides) pour que les autres codent contre lui sans attendre.
+> Les signatures ci-dessous sont des propositions à valider. Une fois mergées, **le code (Javadoc) fait foi** et on corrige cette section.
+
+### 5.1 Qui utilise quoi
+
+| Lot | Fournit aux autres | Utilise des autres |
+|---|---|---|
+| A (agent) | Le protocole UDP/TCP (§4), les commandes `CONTROL` acceptées, ses fichiers `.properties` | `common/` uniquement. Aucune classe de `server/` |
+| B (serveur) | Les services de `server/service`, `ParkNetRemote`, `CentralServer` | `common/`, `model/`, le protocole du Lot A |
+| C (web) | `RestController` et le front | Les services du Lot B (jamais les sockets), `model/`, `common/` |
+
+Les Lots A et B ne partagent aucune classe métier : ils communiquent seulement par UDP/TCP. Ils avancent donc en parallèle.
+
+### 5.2 `common/` (partagé)
+
+| Classe | Contenu public |
+|---|---|
+| `Config` | `Config(String path)`, `str(key, def)`, `integer(key, def)`, `decimal(key, def)` |
+| `Log` | `Log.info(String message)` |
+| `Json` | **[À VOTER]** si on garde le JSON maison : `Json.obj(Object... clésValeurs)`, `Json.stringify(Map)`, `Json.parseObject(String)`. Sinon remplacé par Gson |
+| `Protocol` | Constantes, à créer dans la première PR. États : `STATE_FREE`, `STATE_OCCUPIED`, `STATE_RESERVED`, `STATE_IN_USE`. Types TCP : `TYPE_REGISTER`, `TYPE_REGISTERED`, `TYPE_REJECTED`, `TYPE_EVENT`, `TYPE_SET_PLACE`, `TYPE_ACK`, `TYPE_CONTROL`. Actions : `ACTION_RESERVE`, `ACTION_CHECK_IN`, `ACTION_FREE`. Événements : `EVENT_ENTRY`, `EVENT_EXIT`, `EVENT_FULL`, `EVENT_SPACE_AVAILABLE`, `EVENT_ANOMALY` |
+
+Personne n'écrit une chaîne comme `"SET_PLACE"` ou un caractère comme `'F'` en dur : on utilise `Protocol`.
+
+### 5.3 `server/model/` (partagé, tout est `Serializable`)
+
+| Classe | Champs |
+|---|---|
+| `ParkingInfo` (record) | `parkingId`, `name`, `city`, `address`, `totalPlaces`, `occupiedPlaces`, `availablePlaces`, `reservedPlaces`, `occupancyRate` (0 à 100), `status` (`ParkingStatus`), `threshold`, `lastSeen` (ms), `places` (chaîne `F/O/R/U`) |
+| `Reservation` | `id`, `parkingId`, `place`, `username`, `plate`, `status` (`ReservationStatus`), `createdAt`, `expiresAt` |
+| `HistoryEntry` (record) | `time`, `type` (`HistoryType`), `parkingId`, `username`, `message` |
+| `Alert` (record) | `time`, `type`, `parkingId`, `message`, `active` |
+| `User` | `username`, `role` (`Role`). Le hash du mot de passe ne sort jamais du serveur |
+| Enums | `Role`, `ParkingStatus`, `ReservationStatus`, `HistoryType`. Valeurs exactement celles du §3 |
+| `ServiceException` | `extends Exception`, `int status` (400, 401, 403, 404, 409) + message lisible. Située dans `server/service`, propriétaire Lot B |
+
+### 5.4 Lot A : `agent/`
+
+| Classe | Contenu public |
+|---|---|
+| `ParkingAgent` | `main(String[] args)`, avec `args[0]` = chemin du `.properties`. Threads nommés `simulation`, `udp-sender`, `tcp-reader`, `tcp-writer` |
+| `ParkingLot` | Ressource partagée, toutes les méthodes `synchronized` : `snapshot()`, `count(char state)`, `total()`, `occupyRandom()`, `freeRandom()`, `apply(String action, int place)` (renvoie `null` si OK, sinon le message d'erreur), `sync(Map<Integer, Character>)` |
+
+Ce que les autres lots peuvent compter dessus :
+- **Commandes `CONTROL` acceptées** : `OUTAGE` (avec `seconds`), `ANOMALY`, `FILL`, `EMPTY`, `AUTO`.
+- **Console de l'agent** : `status`, `panne [secondes]`, `anomalie`, `remplir`, `vider`, `auto`, `quitter`.
+- **Reconnexion** : l'agent se reconnecte seul après une coupure et renvoie `REGISTER`.
+
+### 5.5 Lot B : `server/`
+
+| Classe | Package | Méthodes publiques |
+|---|---|---|
+| `CentralServer` | `server` | `main(String[] args)`, avec `args[0]` = `server.properties`. Démarre UDP, TCP, watchdog, RMI et `RestController` |
+| `AuthService` | `service` | `login(username, password)` renvoie le token, `logout(token)`, `requireUser(token)` (401), `requireAdmin(token)` (403), `createUser(username, password, role)`, `deleteUser(username)`, `setUserRole(username, role)`, `listUsers()` |
+| `ParkingService` | `service` | `listParkings()`, `searchParkings(query, city, onlyAvailable)`, `getParking(parkingId)`, `getGlobalOccupancyRate()`, `getGlobalThreshold()`, `setGlobalThreshold(value, adminUsername)` |
+| `ReservationService` | `service` | `reserve(parkingId, place, username, plate)`, `cancel(reservationId, username, isAdmin)`, `checkIn(...)`, `release(...)`, `listReservations(username, isAdmin)`. Mêmes noms en REST et en RMI |
+| `HistoryService` | `service` | `addEntry(type, parkingId, username, message)`, `listEntries(typeOrNull, parkingIdOrNull, limit)`, `exportCsv()` renvoie le texte CSV |
+| `NotificationService` | `service` | `publishAlert(type, parkingId, message)`, `listAlerts()` |
+| `AgentGateway` | `service` | Interface implémentée par `TcpServer` : `sendPlaceOrder(parkingId, action, place)` (attend l'ACK, 5 s max), `sendControl(parkingId, action, seconds)` |
+| `ParkNetRemote` | `rmi` | Interface RMI. Liste des méthodes : `DOCUMENT_CADRAGE.md` §4.7 |
+| `RmiTestClient` | `client` | `main(String[] args)` : démo RMI en console |
+| `TestConcurrenceReservations` | `client` | `main(String[] args)` : nombre de threads, `parkingId`, `place`. Affiche `N succès, M refus` |
+
+Internes au Lot B, que personne d'autre n'appelle : `UdpServer`, `TcpServer`, `AgentHandler`, `Watchdog`, `ParkNetRemoteImpl`.
+
+### 5.6 Lot C : `api/` et `frontend/`
+
+| Composant | Contenu |
+|---|---|
+| `RestController` | `RestController(Config, AuthService, ParkingService, ReservationService, HistoryService, NotificationService)`, `start()`, `stop()`. Le Lot B l'appelle dans `CentralServer`. Aucune règle métier dedans : il traduit HTTP vers un appel de service, et `ServiceException.status` vers le code HTTP |
+| Pages du front | `login`, `dashboard`, `parking-detail`, `reservations`, `alerts`, `admin` (un fichier par page, noms en minuscules avec tirets) |
+| Fichier d'appels API | `frontend/api.js` (ou `.ts`) : **tous** les appels au serveur y passent. Une fonction par route du §4.8, nommée comme la méthode de service (`listParkings`, `reserve`, `cancel`…) |
+
+---
+## 6. Règles de concurrence (obligatoires)
 
 1. Toute donnée partagée entre threads est protégée : méthodes `synchronized`, `ReentrantLock` ou collection concurrente.
 2. Un drapeau lu par un autre thread est `volatile`.
@@ -182,7 +259,7 @@ Spécification complète (champs, routes, interface RMI) : `DOCUMENT_CADRAGE_PRO
 
 ---
 
-## 6. Règles de code
+## 7. Règles de code
 
 - Encodage **UTF-8** partout (fichiers, sockets, CSV). Fin de ligne **LF**.
 - Logs via `Log.info(...)`. Pas de `System.out.println` dispersé.
@@ -194,7 +271,7 @@ Spécification complète (champs, routes, interface RMI) : `DOCUMENT_CADRAGE_PRO
 
 ---
 
-## 7. Lancement (provisoire)
+## 8. Lancement (provisoire)
 
 ```bash
 scripts/1-compiler      # compile le backend dans out/
@@ -207,7 +284,7 @@ Commandes de la console d'un agent : `status`, `panne [secondes]`, `anomalie`, `
 
 ---
 
-## 8. Responsables
+## 9. Responsables
 
 | Lot | Responsable | Périmètre |
 |---|---|---|
