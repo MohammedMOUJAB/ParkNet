@@ -1,10 +1,9 @@
 package ma.parknet.server.service;
 
-import ma.parknet.server.model.*;
-import ma.parknet.server.model.Reservation.Status;
-
 import java.util.*;
 import java.util.concurrent.*;
+import ma.parknet.server.model.*;
+import ma.parknet.server.model.Reservation.Status;
 
 /**
  * Gestion des réservations.
@@ -36,7 +35,7 @@ public class ReservationService {
     private static String key(String parkingId, int place) { return parkingId + "#" + place; }
 
     public Reservation reserve(String parkingId, int place, String username, String plate) throws ServiceException {
-        Parking p = parkings.get(parkingId);
+        Parking p = parkings.findParkingById(parkingId);
         if (!p.isOnline()) throw new ServiceException(503, "Ce parking est momentanément indisponible");
         if (place < 1 || place > p.getTotal()) throw new ServiceException(400, "Numéro de place invalide");
         plate = plate == null ? "" : plate.trim();
@@ -49,7 +48,7 @@ public class ReservationService {
 
         if (locks.putIfAbsent(k, r) != null) throw new ServiceException(409, "Cette place est déjà réservée");
         try {
-            agents.setPlace(parkingId, "RESERVE", place);
+            agents.sendPlaceOrder(parkingId, "RESERVE", place);
         } catch (ServiceException e) {
             locks.remove(k, r);
             throw e;
@@ -74,7 +73,7 @@ public class ReservationService {
         Reservation r = find(id, username, admin);
         synchronized (r) {
             if (r.getStatus() != Status.ACTIVE) throw new ServiceException(409, "Cette réservation n'est plus active");
-            agents.setPlace(r.parkingId, "CHECK_IN", r.place);
+            agents.sendPlaceOrder(r.parkingId, "CHECK_IN", r.place);
             r.setStatus(Status.IN_USE);
         }
         record("CHECK_IN", r, username, "Arrivée sur la place réservée " + r.place + " (" + r.id + ")");
@@ -106,7 +105,7 @@ public class ReservationService {
     private void end(Reservation r, Status finalStatus) {
         // L'ordre FREE part avant de rendre la clé : un nouveau RESERVE passera forcément après.
         try {
-            agents.setPlace(r.parkingId, "FREE", r.place);
+            agents.sendPlaceOrder(r.parkingId, "FREE", r.place);
         } catch (ServiceException ignored) {
             // Agent hors ligne : il se resynchronisera à sa reconnexion.
         }
@@ -121,7 +120,7 @@ public class ReservationService {
     }
 
     private void record(String type, Reservation r, String by, String message) {
-        history.add(type, r.parkingId, by, message);
+        history.addEntry(type, r.parkingId, by, message);
         notifications.stateChanged();
     }
 
@@ -132,7 +131,7 @@ public class ReservationService {
         return out;
     }
 
-    public List<Reservation> list(String username, boolean admin) {
+    public List<Reservation> listReservations(String username, boolean admin) {
         List<Reservation> out = new ArrayList<>();
         for (Reservation r : all.values()) if (admin || r.username.equals(username)) out.add(r);
         out.sort((a, b) -> Long.compare(b.createdAt, a.createdAt));
