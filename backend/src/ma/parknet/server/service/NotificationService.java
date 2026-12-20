@@ -22,7 +22,7 @@ public class NotificationService {
         }
     }
 
-    public void notify(String type, String parkingId, String message) {
+    public void publishAlert(String type, String parkingId, String message) {
         // 1. Construire et stocker la notification
         Map<String, Object> n;
         synchronized (this) {
@@ -57,7 +57,7 @@ public class NotificationService {
         }
     }
 
-    public synchronized List<Map<String, Object>> list() {
+    public synchronized List<Map<String, Object>> listAlerts() {
         return new ArrayList<>(recent);
     }
 }

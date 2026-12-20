@@ -105,7 +105,7 @@ public class HistoryService {
      * Appelée par tous les services pour enregistrer un événement.
      * Ajoute en mémoire ET dépose dans la file d'écriture disque.
      */
-    public HistoryEntry add(String type, String parkingId, String username, String message) {
+    public HistoryEntry addEntry(String type, String parkingId, String username, String message) {
         HistoryEntry e = new HistoryEntry(System.currentTimeMillis(), type,
                 clean(parkingId), clean(username), clean(message));
         remember(e);
@@ -127,7 +127,7 @@ public class HistoryService {
     // ---------------------------------------------------------------------------
 
     /** Entrées les plus récentes d'abord. type / parkingId vides = pas de filtre. */
-    public synchronized List<HistoryEntry> query(String type, String parkingId, int limit) {
+    public synchronized List<HistoryEntry> listEntries(String type, String parkingId, int limit) {
         List<HistoryEntry> out = new ArrayList<>();
         for (HistoryEntry e : entries) {
             if (out.size() >= limit) break;
@@ -138,9 +138,9 @@ public class HistoryService {
         return out;
     }
 
-    public String toCsv() {
+    public String exportCsv() {
         StringBuilder sb = new StringBuilder("\uFEFFDate;Type;Parking;Utilisateur;Message\r\n");
-        for (HistoryEntry e : query(null, null, MAX_IN_MEMORY)) {
+        for (HistoryEntry e : listEntries(null, null, MAX_IN_MEMORY)) {
             sb.append(F.format(Instant.ofEpochMilli(e.time()).atZone(ZoneId.systemDefault()))).append(';')
               .append(csv(e.type())).append(';').append(csv(e.parkingId())).append(';')
               .append(csv(e.username())).append(';').append(csv(e.message())).append("\r\n");
