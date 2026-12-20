@@ -216,7 +216,7 @@ public class ParkingService {
         if (value < 1 || value > 100)
             throw new ServiceException(400, "Le seuil doit être compris entre 1 et 100");
         globalThreshold = value;
-        history.addEntry("ALERTE_SEUIL", null, adminUsername, "Seuil global fixé à " + value + " %");
+        history.addEntry("ALERTE_SEUIL", "", adminUsername, "Seuil global fixé à " + value + " %");
         notifications.stateChanged();
     }
 
