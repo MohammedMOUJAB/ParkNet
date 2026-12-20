@@ -95,6 +95,10 @@ function query(params: Record<string, string | number | boolean | undefined>): s
 export const login = (username: string, password: string) =>
   json<Session>('login', 'POST', { username, password });
 
+/** Inscription publique : crée un compte USER (jamais ADMIN) et renvoie directement la session. */
+export const register = (username: string, password: string) =>
+  json<Session>('register', 'POST', { username, password });
+
 export const logout = () => json('logout', 'POST', {}).catch(() => undefined);
 
 // ---------------------------------------------------------------- parkings
