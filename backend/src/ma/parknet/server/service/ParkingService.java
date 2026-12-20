@@ -1,44 +1,72 @@
 package ma.parknet.server.service;
 
+import java.util.*;
+import ma.parknet.common.Log;
 import ma.parknet.server.model.*;
 import ma.parknet.server.model.Reservation.Status;
 
-import java.util.*;
-import java.util.concurrent.*;
-
 /** Registre central des parkings : agrégation de l'état, détection d'inactivité, alertes de seuil. */
 public class ParkingService {
-    private final Map<String, Parking> parkings = new ConcurrentHashMap<>();
+
+    // HashMap protégée par synchronized(parkings)
+    private final Map<String, Parking> parkings = new HashMap<>();
     private final HistoryService history;
     private final NotificationService notifications;
     private final long timeoutMs;
     private volatile int globalThreshold;
     private volatile ReservationService reservations;
 
-    public ParkingService(HistoryService history, NotificationService notifications, int timeoutSeconds, int threshold) {
+    public ParkingService(HistoryService history, NotificationService notifications,
+                          int timeoutSeconds, int threshold) {
         this.history = history;
         this.notifications = notifications;
         this.timeoutMs = timeoutSeconds * 1000L;
         this.globalThreshold = threshold;
     }
 
+    /**
+     * Démarre le thread watchdog — conforme au cours :
+     * implements Runnable + new Thread(...).start() + volatile boolean running + Thread.sleep().
+     */
     public void start(ReservationService reservations) {
         this.reservations = reservations;
-        ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "watchdog"));
-        watchdog.scheduleWithFixedDelay(() -> {
-            try {
-                tick();
-            } catch (RuntimeException e) {
-                e.printStackTrace();   // une exception ne doit pas arrêter la surveillance
+        Thread watchdog = new Thread(new WatchdogThread(), "watchdog");
+        watchdog.setDaemon(true);  // s'arrête automatiquement quand le serveur s'arrête
+        watchdog.start();
+    }
+
+    // ---------------------------------------------------------------------------
+    // Thread Watchdog — surveillance périodique toutes les secondes
+    // ---------------------------------------------------------------------------
+    private class WatchdogThread implements Runnable {
+        private volatile boolean running = true;
+
+        @Override public void run() {
+            Log.info("Watchdog démarré.");
+            while (running) {
+                try {
+                    tick();
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    running = false;
+                } catch (RuntimeException e) {
+                    // Une exception ne doit pas arrêter la surveillance
+                    Log.info("Erreur watchdog : " + e.getMessage());
+                }
             }
-        }, 1, 1, TimeUnit.SECONDS);
+            Log.info("Watchdog arrêté.");
+        }
     }
 
     private void tick() {
         reservations.expireOld();
-        for (Parking p : parkings.values()) {
+        List<Parking> snapshot;
+        synchronized (parkings) { snapshot = new ArrayList<>(parkings.values()); }
+        for (Parking p : snapshot) {
             if (p.markOfflineIfSilent(timeoutMs)) {
-                event("AGENT_OFFLINE", p.id, "Agent inactif : aucun message depuis plus de " + timeoutMs / 1000 + " s");
+                event("AGENT_OFFLINE", p.id,
+                        "Agent inactif : aucun message depuis plus de " + timeoutMs / 1000 + " s");
             }
             checkThreshold(p);
         }
@@ -49,10 +77,13 @@ public class ParkingService {
         ParkingInfo i = info(p);
         if (!p.isAlerting() && i.occupancyRate() >= i.threshold()) {
             p.setAlerting(true);
-            event("THRESHOLD", p.id, "Taux d'occupation de " + Math.round(i.occupancyRate()) + " % (seuil : " + i.threshold() + " %)");
-        } else if (p.isAlerting() && i.occupancyRate() < i.threshold() - 3) {   // hystérésis : évite les alertes en rafale
+            event("THRESHOLD", p.id,
+                    "Taux d'occupation de " + Math.round(i.occupancyRate()) + " % (seuil : " + i.threshold() + " %)");
+        } else if (p.isAlerting() && i.occupancyRate() < i.threshold() - 3) {
+            // Hystérésis : évite les alertes en rafale
             p.setAlerting(false);
-            event("THRESHOLD_CLEARED", p.id, "Le taux d'occupation est redescendu à " + Math.round(i.occupancyRate()) + " %");
+            event("THRESHOLD_CLEARED", p.id,
+                    "Le taux d'occupation est redescendu à " + Math.round(i.occupancyRate()) + " %");
         }
     }
 
@@ -63,7 +94,14 @@ public class ParkingService {
     }
 
     public Parking register(String id, String name, String city, String address, int total, String session) {
-        Parking p = parkings.computeIfAbsent(id, Parking::new);
+        Parking p;
+        synchronized (parkings) {
+            p = parkings.get(id);
+            if (p == null) {
+                p = new Parking(id);
+                parkings.put(id, p);
+            }
+        }
         p.register(name, city, address, total, session);
         history.add("AGENT_REGISTERED", id, "", "Agent enregistré : " + name + " (" + total + " places)");
         if (p.markOnline()) event("AGENT_ONLINE", id, "Agent connecté : " + name);
@@ -71,22 +109,26 @@ public class ParkingService {
     }
 
     public void onState(String id, String session, long seq, String places) {
-        Parking p = parkings.get(id);
+        Parking p;
+        synchronized (parkings) { p = parkings.get(id); }
         if (p == null || !p.update(session, seq, places)) return;
         if (p.markOnline()) event("AGENT_ONLINE", id, "L'agent transmet de nouveau");
         notifications.stateChanged();
     }
 
     public void onAgentEvent(String id, String type, String message) {
-        switch (type) {
-            case "ENTRY", "EXIT" -> history.add(type, id, "", message);
-            case "FULL", "SPACE_AVAILABLE", "ANOMALY" -> event(type, id, message);
-            default -> history.add("OTHER", id, "", type + " : " + message);
+        if ("ENTRY".equals(type) || "EXIT".equals(type)) {
+            history.add(type, id, "", message);
+        } else if ("FULL".equals(type) || "SPACE_AVAILABLE".equals(type) || "ANOMALY".equals(type)) {
+            event(type, id, message);
+        } else {
+            history.add("OTHER", id, "", type + " : " + message);
         }
     }
 
     public Parking get(String id) throws ServiceException {
-        Parking p = id == null ? null : parkings.get(id);
+        Parking p;
+        synchronized (parkings) { p = id == null ? null : parkings.get(id); }
         if (p == null) throw new ServiceException(404, "Parking introuvable");
         return p;
     }
@@ -98,9 +140,12 @@ public class ParkingService {
     public ParkingInfo info(Parking p) {
         char[] places;
         synchronized (p) { places = p.getPlaces().toCharArray(); }
-        for (int i = 0; i < places.length; i++) if (places[i] == 'R' || places[i] == 'U') places[i] = 'F';
+        for (int i = 0; i < places.length; i++) {
+            if (places[i] == 'R' || places[i] == 'U') places[i] = 'F';
+        }
         for (Reservation r : reservations.activeFor(p.id)) {
-            if (r.place <= places.length) places[r.place - 1] = r.getStatus() == Status.IN_USE ? 'U' : 'R';
+            if (r.place <= places.length)
+                places[r.place - 1] = r.getStatus() == Status.IN_USE ? 'U' : 'R';
         }
         int free = 0, reserved = 0;
         for (char c : places) {
@@ -111,19 +156,22 @@ public class ParkingService {
         double rate = total == 0 ? 0 : Math.round((total - free) * 1000.0 / total) / 10.0;
         Integer t = p.getThreshold();
         return new ParkingInfo(p.id, p.getName(), p.getCity(), p.getAddress(), total, free,
-                total - free - reserved, reserved, rate, p.isOnline(), t != null ? t : globalThreshold,
-                p.isAlerting(), p.getLastSeen(), new String(places));
+                total - free - reserved, reserved, rate, p.isOnline(),
+                t != null ? t : globalThreshold, p.isAlerting(), p.getLastSeen(), new String(places));
     }
 
     public List<ParkingInfo> list() {
+        List<Parking> snapshot;
+        synchronized (parkings) { snapshot = new ArrayList<>(parkings.values()); }
         List<ParkingInfo> out = new ArrayList<>();
-        for (Parking p : parkings.values()) out.add(info(p));
+        for (Parking p : snapshot) out.add(info(p));
         out.sort(Comparator.comparing(ParkingInfo::id));
         return out;
     }
 
     public void setThreshold(String parkingId, int value, String by) throws ServiceException {
-        if (value < 1 || value > 100) throw new ServiceException(400, "Le seuil doit être compris entre 1 et 100");
+        if (value < 1 || value > 100)
+            throw new ServiceException(400, "Le seuil doit être compris entre 1 et 100");
         if (parkingId == null || parkingId.isEmpty()) globalThreshold = value;
         else get(parkingId).setThreshold(value);
         history.add("CONFIG", parkingId, by, "Seuil d'alerte fixé à " + value + " %");

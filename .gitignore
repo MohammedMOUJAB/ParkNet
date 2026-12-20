@@ -1,0 +1,18 @@
+# Dossier de cours
+COURS/
+
+# Fichiers compilés
+out/
+
+# Documents personnels
+Multitrading_Descriptif_Projet_Gestion_Intelligente_Parkings (1).pdf
+Plan_Reunion_Et_Etapes_Projet_SmartParking.md
+
+# Fichiers système Windows
+Thumbs.db
+desktop.ini
+
+# Fichiers IDE
+.idea/
+*.iml
+.vscode/
