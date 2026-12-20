@@ -20,15 +20,16 @@ public class CentralServer {
         Config cfg = new Config(args.length > 0 ? args[0] : "config/server.properties");
         Path data = Path.of(cfg.str("data.dir", "data"));
 
-        HistoryService history = new HistoryService(data);
-        NotificationService notifications = new NotificationService();
-        AuthService auth = new AuthService(data);
-        ParkingService parkings = new ParkingService(history, notifications,
-                cfg.integer("agent.timeout.seconds", 10), cfg.integer("alert.threshold", 85));
+        // Réglages modifiables par l'administrateur : créés en premier, tous les services les lisent
+        SettingsService settings = new SettingsService(cfg);
+        HistoryService history = new HistoryService(data, settings);
+        settings.bind(history);
+        NotificationService notifications = new NotificationService(settings);
+        AuthService auth = new AuthService(cfg, settings);
+        ParkingService parkings = new ParkingService(history, notifications, settings);
 
-        TcpServer tcp = new TcpServer(cfg.integer("tcp.port", 9001));
-        ReservationService reservations = new ReservationService(parkings, tcp, history, notifications,
-                cfg.integer("reservation.expire.minutes", 15));
+        TcpServer tcp = new TcpServer(cfg.integer("tcp.port", 9001), settings);
+        ReservationService reservations = new ReservationService(parkings, tcp, history, notifications, settings);
         tcp.bind(parkings, reservations);
         parkings.start(reservations);
 
@@ -36,17 +37,13 @@ public class CentralServer {
         new Thread(tcp, "tcp-acceptor").start();
         new Thread(udp, "udp-receiver").start();
 
-        int wsPort = cfg.integer("ws.port", 8081);
-        new Thread(new WebSocketServer(wsPort, auth, notifications), "ws-acceptor").start();
-
         System.setProperty("java.rmi.server.hostname", cfg.str("rmi.hostname", "127.0.0.1"));
         int rmiPort = cfg.integer("rmi.port", 1099);
         registry = LocateRegistry.createRegistry(rmiPort);
-        remote = new ParkNetRemoteImpl(cfg.integer("rmi.object.port", 1100), auth, parkings, reservations, history);
+        remote = new ParkNetRemoteImpl(cfg.integer("rmi.object.port", 1100), auth, parkings, reservations, history, settings);
         registry.rebind("ParkNet", remote);
         Log.info("Service RMI disponible : rmi://localhost:" + rmiPort + "/ParkNet");
 
-        new RestController(cfg.integer("http.port", 8080), wsPort, Path.of(cfg.str("web.dir", "frontend/dist")),
-                auth, parkings, reservations, history, notifications, tcp).start();
+        new RestController(cfg, auth, parkings, reservations, history, notifications, tcp, settings).start();
     }
 }

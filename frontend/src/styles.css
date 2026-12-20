@@ -378,3 +378,18 @@ form.inline.wrap { flex-wrap: wrap; }
 .login-form .switch { margin-top: 16px; text-align: center; color: var(--muted); font-size: 14px; }
 .login-form .switch .btn.link { padding: 0; font-weight: 600; cursor: pointer; }
 .login-form .switch .btn.link:hover { text-decoration: underline; }
+
+/* ---------------------------------------------------------------- réglages administrateur */
+.settings { display: grid; gap: 10px; }
+.setting { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: #fbfdfe; }
+.setting-text strong { display: block; font-size: 14px; color: var(--text); }
+.setting-text small { color: var(--muted); font-size: 12px; }
+.setting form.inline { align-items: center; }
+.setting input[type=number] { width: 110px; }
+.setting .unit { color: var(--muted); font-size: 13px; min-width: 70px; }
+.setting .feedback { grid-column: 1 / -1; font-size: 13px; }
+.setting .feedback.ok { color: #07604b; }
+.setting .feedback.err { color: var(--red); }
+details.advanced { margin-top: 14px; }
+details.advanced summary { cursor: pointer; font-weight: 600; color: var(--navy); padding: 6px 0; }
+details.advanced[open] summary { margin-bottom: 10px; }

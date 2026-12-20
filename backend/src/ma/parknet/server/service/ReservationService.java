@@ -3,7 +3,6 @@ package ma.parknet.server.service;
 import ma.parknet.common.Protocol;
 import java.util.*;
 import ma.parknet.server.model.*;
-import ma.parknet.server.model.Reservation.Status;
 
 /**
  * Gestion des réservations concurrentes.
@@ -22,19 +21,26 @@ public class ReservationService {
     // id → réservation — protégée par synchronized(all)
     private final Map<String, Reservation> all = new HashMap<>();
 
+    // Réservation terminée → instant de fin (ms), pour la purge — protégée par synchronized(all)
+    private final Map<Reservation, Long> endedAt = new HashMap<>();
+
+    // Réservations dont le check-in attend l'ACK de l'agent — protégé par synchronized(checkingIn).
+    // N'est lu et modifié que sous synchronized(r) : ordre des verrous toujours r puis checkingIn.
+    private final Set<Reservation> checkingIn = new HashSet<>();
+
     private final ParkingService parkings;
     private final AgentGateway agents;
     private final HistoryService history;
     private final NotificationService notifications;
-    private final long ttlMs;
+    private final SettingsService settings;   // expiration, purge, longueur de plaque : lus à chaque usage
 
     public ReservationService(ParkingService parkings, AgentGateway agents, HistoryService history,
-                              NotificationService notifications, int expireMinutes) {
+                              NotificationService notifications, SettingsService settings) {
         this.parkings = parkings;
         this.agents = agents;
         this.history = history;
         this.notifications = notifications;
-        this.ttlMs = expireMinutes * 60_000L;
+        this.settings = settings;
     }
 
     private static String key(String parkingId, int place) { return parkingId + "#" + place; }
@@ -44,10 +50,14 @@ public class ReservationService {
         if (!p.isOnline()) throw new ServiceException(503, "Ce parking est momentanément indisponible");
         if (place < 1 || place > p.getTotal()) throw new ServiceException(400, "Numéro de place invalide");
         plate = plate == null ? "" : plate.trim();
-        if (plate.isEmpty() || plate.length() > 30)
-            throw new ServiceException(400, "Immatriculation requise (30 caractères max)");
+        int plateMax = settings.get(SettingsService.PLATE_MAX);
+        if (plate.isEmpty() || plate.length() > plateMax)
+            throw new ServiceException(400, "Immatriculation requise (" + plateMax + " caractères max)");
 
+        // Le délai d'expiration en vigueur au moment de la réservation fixe son échéance :
+        // un changement ultérieur du réglage ne s'applique qu'aux nouvelles réservations.
         long now = System.currentTimeMillis();
+        long ttlMs = settings.get(SettingsService.RESERVATION_EXPIRE_MINUTES) * 60_000L;
         Reservation r = new Reservation(UUID.randomUUID().toString().substring(0, 8).toUpperCase(),
                 parkingId, place, username, plate, now, now + ttlMs);
         String k = key(parkingId, place);
@@ -66,48 +76,63 @@ public class ReservationService {
             throw e;
         }
 
-        r.setStatus(Status.ACTIVE);
+        r.setStatus(ReservationStatus.ACTIVE);
         synchronized (all) { all.put(r.id, r); }
-        record("RESERVATION", r, username, "Réservation " + r.id + " de la place " + place);
+        addHistory(HistoryType.RESERVATION, r, username, "Réservation " + r.id + " de la place " + place);
         return r;
     }
 
     public Reservation cancel(String id, String username, boolean admin) throws ServiceException {
         Reservation r = find(id, username, admin);
         synchronized (r) {
-            if (r.getStatus() != Status.ACTIVE)
+            if (r.getStatus() != ReservationStatus.ACTIVE)
                 throw new ServiceException(409, "Seule une réservation active peut être annulée");
-            end(r, Status.CANCELLED);
+            if (isCheckingIn(r))
+                throw new ServiceException(409, "L'arrivée sur cette place est en cours d'enregistrement");
+            end(r, ReservationStatus.ANNULEE);
         }
-        record("ANNULATION", r, username, "Annulation de la réservation " + r.id + " (place " + r.place + ")");
+        addHistory(HistoryType.ANNULATION, r, username, "Annulation de la réservation " + r.id + " (place " + r.place + ")");
         return r;
     }
 
     public Reservation checkIn(String id, String username, boolean admin) throws ServiceException {
         Reservation r = find(id, username, admin);
-        // Vérification du statut sous verrou
+        // 1. Sous verrou : vérifier le statut et marquer le check-in en cours.
+        //    Tant que la marque est posée, cancel() refuse et expireOld() attend :
+        //    personne ne peut libérer la place pendant que l'agent traite CHECK_IN.
         synchronized (r) {
-            if (r.getStatus() != Status.ACTIVE)
+            if (r.getStatus() != ReservationStatus.ACTIVE)
                 throw new ServiceException(409, "Cette réservation n'est plus active");
+            if (isCheckingIn(r))
+                throw new ServiceException(409, "L'arrivée sur cette place est déjà en cours d'enregistrement");
+            synchronized (checkingIn) { checkingIn.add(r); }
         }
-        // Appel réseau HORS du verrou — règle README §6.3
-        agents.sendPlaceOrder(r.parkingId, Protocol.ACTION_CHECK_IN, r.place);
-        // Mise à jour du statut sous verrou
+        // 2. Appel réseau HORS du verrou — règle README §6.3
+        try {
+            agents.sendPlaceOrder(r.parkingId, Protocol.ACTION_CHECK_IN, r.place);
+        } catch (ServiceException e) {
+            synchronized (r) {
+                synchronized (checkingIn) { checkingIn.remove(r); }
+            }
+            throw e;
+        }
+        // 3. Sous verrou : valider l'arrivée et retirer la marque
         synchronized (r) {
-            r.setStatus(Status.IN_USE);
+            r.setStatus(ReservationStatus.UTILISEE);
+            synchronized (checkingIn) { checkingIn.remove(r); }
         }
-        record("RESERVATION", r, username, "Arrivée sur la place réservée " + r.place + " (" + r.id + ")");
+        addHistory(HistoryType.ARRIVEE, r, username, "Arrivée sur la place réservée " + r.place + " (" + r.id + ")");
         return r;
     }
 
     public Reservation release(String id, String username, boolean admin) throws ServiceException {
         Reservation r = find(id, username, admin);
         synchronized (r) {
-            if (r.getStatus() != Status.IN_USE)
+            if (r.getStatus() != ReservationStatus.UTILISEE)
                 throw new ServiceException(409, "La place doit être occupée pour être libérée");
-            end(r, Status.COMPLETED);
+            end(r, ReservationStatus.LIBEREE);
         }
-        record("LIBERATION", r, username, "Libération de la place " + r.place + " (" + r.id + ")");
+        addHistory(HistoryType.LIBERATION, r, username, "Libération de la place " + r.place + " (" + r.id + ")");
         return r;
     }
 
@@ -118,14 +143,34 @@ public class ReservationService {
         long now = System.currentTimeMillis();
         for (Reservation r : snapshot) {
             synchronized (r) {
-                if (r.getStatus() != Status.ACTIVE || r.expiresAt > now) continue;
-                end(r, Status.EXPIRED);
+                if (r.getStatus() != ReservationStatus.ACTIVE || r.expiresAt > now) continue;
+                if (isCheckingIn(r)) continue;   // arrivée en cours : on revérifiera au prochain tour
+                end(r, ReservationStatus.EXPIREE);
             }
-            record("LIBERATION", r, r.username, "Réservation " + r.id + " expirée (place " + r.place + ")");
+            addHistory(HistoryType.EXPIRATION, r, r.username, "Réservation " + r.id + " expirée (place " + r.place + ")");
+        }
+        purgeEnded(now);
+    }
+
+    /**
+     * Retire de la liste les réservations terminées depuis plus de reservation.keep.hours.
+     * Elles restent dans l'historique. Appelée par le watchdog à chaque tour.
+     */
+    private void purgeEnded(long now) {
+        long keepMs = settings.get(SettingsService.RESERVATION_KEEP_HOURS) * 3_600_000L;
+        synchronized (all) {
+            Iterator<Map.Entry<Reservation, Long>> it = endedAt.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<Reservation, Long> e = it.next();
+                if (now - e.getValue() > keepMs) {
+                    all.remove(e.getKey().id);
+                    it.remove();
+                }
+            }
         }
     }
 
-    private void end(Reservation r, Status finalStatus) {
+    private void end(Reservation r, ReservationStatus finalStatus) {
         // L'ordre FREE part avant de rendre la clé : un nouveau RESERVE passera forcément après.
         try {
             agents.sendPlaceOrder(r.parkingId, Protocol.ACTION_FREE, r.place);
@@ -134,6 +179,11 @@ public class ReservationService {
         }
         r.setStatus(finalStatus);
         synchronized (locks) { locks.remove(key(r.parkingId, r.place), r); }
+        synchronized (all) { endedAt.put(r, System.currentTimeMillis()); }   // départ du délai de purge
+    }
+
+    private boolean isCheckingIn(Reservation r) {
+        synchronized (checkingIn) { return checkingIn.contains(r); }
     }
 
     private Reservation find(String id, String username, boolean admin) throws ServiceException {
@@ -144,9 +194,8 @@ public class ReservationService {
         return r;
     }
 
-    private void record(String type, Reservation r, String by, String message) {
+    private void addHistory(HistoryType type, Reservation r, String by, String message) {
         history.addEntry(type, r.parkingId, by, message);
-        notifications.stateChanged();
     }
 
     /** Réservations actives bloquant une place — utilisées pour la resynchronisation des agents. */
@@ -165,7 +214,12 @@ public class ReservationService {
             for (Reservation r : all.values())
                 if (admin || r.username.equals(username)) out.add(r);
         }
-        out.sort((a, b) -> Long.compare(b.createdAt, a.createdAt));
+        // Les plus récentes d'abord
+        Collections.sort(out, new Comparator<Reservation>() {
+            @Override public int compare(Reservation a, Reservation b) {
+                return Long.compare(b.createdAt, a.createdAt);
+            }
+        });
         return out;
     }
 }

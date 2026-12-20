@@ -3,7 +3,8 @@
 
 export type Role = 'ADMIN' | 'USER';
 export type ParkingStatus = 'EN_LIGNE' | 'COMPLET' | 'ALERTE_SEUIL' | 'INACTIF';
-export type ReservationStatus = 'ACTIVE' | 'ANNULEE' | 'LIBEREE';
+/** Enum ReservationStatus du serveur (README §3). */
+export type ReservationStatus = 'EN_ATTENTE' | 'ACTIVE' | 'UTILISEE' | 'LIBEREE' | 'ANNULEE' | 'EXPIREE';
 /** F libre, O occupée (capteur), R réservée, U utilisée (réservation honorée). */
 export type PlaceState = 'F' | 'O' | 'R' | 'U';
 export type AgentAction = 'OUTAGE' | 'ANOMALY' | 'FILL' | 'EMPTY' | 'AUTO';
@@ -26,6 +27,11 @@ export interface HistoryEntry { time: Instant; type: string; parkingId: string; 
 export interface Alert { time: Instant; type: string; parkingId: string; message: string; active: boolean }
 export interface UserRow { username: string; role: Role }
 export interface Stats { globalOccupancyRate: number; globalThreshold: number; parkings: ParkingInfo[] }
+/** Réglage modifiable par l'administrateur (durée, seuil, limite). advanced = section « Avancé ». */
+export interface Setting {
+  key: string; description: string; unit: string;
+  value: number; defaultValue: number; min: number; max: number; advanced: boolean;
+}
 
 // ---------------------------------------------------------------- session
 
@@ -141,6 +147,18 @@ export const exportStatsCsv = () => download('export/stats-occupation.csv', 'sta
 
 export const setGlobalThreshold = (value: number) =>
   json<{ threshold: number }>('settings/threshold', 'PUT', { value });
+
+export const listSettings = () => json<Setting[]>('settings');
+
+export const setSetting = (key: string, value: number) =>
+  json<Setting>('settings/' + encodeURIComponent(key), 'PUT', { value });
+
+/** Seuil propre à un parking ; null = le parking suit le seuil global. */
+export const getParkingThreshold = (parkingId: string) =>
+  json<{ threshold: number | null }>('parkings/' + encodeURIComponent(parkingId) + '/threshold');
+
+export const setParkingThreshold = (parkingId: string, threshold: number | null) =>
+  json<{ threshold: number | null }>('parkings/' + encodeURIComponent(parkingId) + '/threshold', 'PUT', { threshold });
 
 export const sendControl = (parkingId: string, action: AgentAction, seconds: number) =>
   json('parkings/' + encodeURIComponent(parkingId) + '/control', 'POST', { action, seconds });

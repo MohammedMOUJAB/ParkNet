@@ -17,12 +17,12 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -32,31 +32,63 @@ import java.util.regex.Pattern;
  *       identifiant, rôle, sel, empreinte, séparés par une tabulation).</li>
  *   <li>Le mot de passe n'est jamais stocké : seule son empreinte PBKDF2-HMAC-SHA256 (avec un sel aléatoire
  *       par compte) l'est. Elle ne peut pas être « déchiffrée », on la recalcule à chaque connexion.</li>
- *   <li>Thread-safety : la table des comptes est un instantané immuable remplacé en bloc (lectures sans verrou) ;
- *       toutes les modifications sont {@code synchronized}.</li>
+ *   <li>Une session expire après session.timeout.minutes sans activité (réglable par l'administrateur).</li>
+ *   <li>Concurrence (cours) : les deux tables sont des collections ordinaires protégées par le moniteur
+ *       de l'objet AuthService (méthodes et blocs {@code synchronized}). Appelé par les threads REST et RMI.</li>
  * </ul>
  */
 public class AuthService {
 
-    private static final Pattern USERNAME = Pattern.compile("[A-Za-z0-9._-]{3,30}");
-    private static final int PASSWORD_MIN = 6;
-    private static final int PASSWORD_MAX = 100;
+    // Caractères autorisés ; les longueurs min et max sont des réglages (SettingsService)
+    private static final Pattern USERNAME_CHARS = Pattern.compile("[A-Za-z0-9._-]+");
     private static final int PBKDF2_ITERATIONS = 65_536;
     private static final int HASH_BITS = 256;
     private static final int SALT_BYTES = 16;
     private static final int TOKEN_BYTES = 24;
     private static final byte[] DUMMY_SALT = new byte[SALT_BYTES];
 
-    /** Compte tel qu'il est enregistré. Seuls {@code username} et {@code role} sortent du service (classe User). */
-    private record Account(String username, Role role, String salt, String hash) { }
+    /** Compte tel qu'il est enregistré. Seuls username et role sortent du service (classe User). */
+    private static class Account {
+        final String username;
+        final Role role;
+        final String salt;
+        final String hash;
 
-    /** Clé = identifiant en minuscules : « Sara » et « sara » désignent le même compte. */
-    private volatile Map<String, Account> accounts = Map.of();
-    private final Map<String, String> tokens = new ConcurrentHashMap<>();   // jeton -> clé du compte
+        Account(String username, Role role, String salt, String hash) {
+            this.username = username;
+            this.role = role;
+            this.salt = salt;
+            this.hash = hash;
+        }
+    }
+
+    /**
+     * Clé = identifiant en minuscules : « Sara » et « sara » désignent le même compte.
+     * TreeMap : les comptes restent triés par identifiant (fichier et listUsers()).
+     * Protégée par synchronized(this).
+     */
+    private Map<String, Account> accounts = new TreeMap<>();
+
+    /** Session ouverte : compte concerné et instant de sa dernière utilisation (pour l'expiration). */
+    private static class Session {
+        final String accountKey;
+        long lastUsed;   // protégé par synchronized(AuthService.this)
+
+        Session(String accountKey, long lastUsed) {
+            this.accountKey = accountKey;
+            this.lastUsed = lastUsed;
+        }
+    }
+
+    /** Jeton de session -> session. Protégée par synchronized(this). */
+    private final Map<String, Session> tokens = new HashMap<>();
+
     private final SecureRandom random = new SecureRandom();
     private final Path file;
+    private final SettingsService settings;   // expiration des sessions, longueurs : lus à chaque usage
 
-    public AuthService(Config config) throws IOException {
+    public AuthService(Config config, SettingsService settings) throws IOException {
+        this.settings = settings;
         Path dir = Path.of(config.str("data.dir", "data"));
         Files.createDirectories(dir);
         file = dir.resolve("users.tsv");
@@ -65,9 +97,8 @@ public class AuthService {
             Map<String, Account> seed = new TreeMap<>();
             seed.put("admin", newAccount("admin", "admin123", Role.ADMIN));
             seed.put("user", newAccount("user", "user123", Role.USER));
-            accounts = Map.copyOf(seed);
             try {
-                write(seed);
+                commit(seed);
             } catch (ServiceException e) {
                 throw new IOException(e.getMessage(), e);
             }
@@ -79,7 +110,12 @@ public class AuthService {
 
     /** @return le jeton de session. Même message d'erreur pour un identifiant inconnu et un mauvais mot de passe. */
     public String login(String username, String password) throws ServiceException {
-        Account a = username == null ? null : accounts.get(key(username));
+        Account a;
+        synchronized (this) {
+            a = username == null ? null : accounts.get(key(username));
+        }
+        // Le calcul PBKDF2 est volontairement lent : il est fait HORS du verrou,
+        // pour ne pas bloquer les autres threads pendant ce temps.
         String expected = a != null ? a.hash : "";
         String actual = hash(password == null ? "" : password, a != null ? decode(a.salt) : DUMMY_SALT);
         if (a == null || password == null || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), actual.getBytes(StandardCharsets.UTF_8))) {
@@ -88,19 +124,43 @@ public class AuthService {
         byte[] raw = new byte[TOKEN_BYTES];
         random.nextBytes(raw);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-        tokens.put(token, key(a.username));
+        synchronized (this) {
+            long now = System.currentTimeMillis();
+            purgeExpiredSessions(now);   // à chaque connexion : la table ne grossit pas indéfiniment
+            tokens.put(token, new Session(key(a.username), now));
+        }
         return token;
     }
 
-    public void logout(String token) {
+    public synchronized void logout(String token) {
         if (token != null) tokens.remove(token);
     }
 
-    public User requireUser(String token) throws ServiceException {
-        String k = token == null ? null : tokens.get(token);
-        Account a = k == null ? null : accounts.get(k);
+    /** Vérifie le jeton et prolonge la session : l'expiration compte à partir de la dernière activité. */
+    public synchronized User requireUser(String token) throws ServiceException {
+        Session s = token == null ? null : tokens.get(token);
+        long now = System.currentTimeMillis();
+        if (s != null && now - s.lastUsed > sessionTimeoutMs()) {
+            tokens.remove(token);
+            s = null;
+        }
+        Account a = s == null ? null : accounts.get(s.accountKey);
         if (a == null) throw new ServiceException(401, "Session expirée, reconnectez-vous");
+        s.lastUsed = now;
         return toUser(a);
+    }
+
+    private long sessionTimeoutMs() {
+        return settings.get(SettingsService.SESSION_TIMEOUT_MINUTES) * 60_000L;
+    }
+
+    /** Appelée sous le verrou. */
+    private void purgeExpiredSessions(long now) {
+        long timeout = sessionTimeoutMs();
+        Iterator<Session> it = tokens.values().iterator();
+        while (it.hasNext()) {
+            if (now - it.next().lastUsed > timeout) it.remove();
+        }
     }
 
     public User requireAdmin(String token) throws ServiceException {
@@ -111,17 +171,28 @@ public class AuthService {
 
     // ================================================================ gestion des comptes
 
-    public synchronized void createUser(String username, String password, Role role) throws ServiceException {
-        if (username == null || !USERNAME.matcher(username).matches()) {
-            throw new ServiceException(400, "Identifiant : 3 à 30 caractères (lettres, chiffres, point, tiret, souligné)");
+    public void createUser(String username, String password, Role role) throws ServiceException {
+        int userMin = settings.get(SettingsService.USERNAME_MIN);
+        int userMax = settings.get(SettingsService.USERNAME_MAX);
+        if (username == null || username.length() < userMin || username.length() > userMax
+                || !USERNAME_CHARS.matcher(username).matches()) {
+            throw new ServiceException(400, "Identifiant : " + userMin + " à " + userMax
+                    + " caractères (lettres, chiffres, point, tiret, souligné)");
         }
-        if (password == null || password.length() < PASSWORD_MIN || password.length() > PASSWORD_MAX) {
-            throw new ServiceException(400, "Le mot de passe doit contenir de " + PASSWORD_MIN + " à " + PASSWORD_MAX + " caractères");
+        int passMin = settings.get(SettingsService.PASSWORD_MIN);
+        int passMax = settings.get(SettingsService.PASSWORD_MAX);
+        if (password == null || password.length() < passMin || password.length() > passMax) {
+            throw new ServiceException(400, "Le mot de passe doit contenir de " + passMin + " à " + passMax + " caractères");
         }
-        if (accounts.containsKey(key(username))) throw new ServiceException(409, "Cet identifiant existe déjà");
-        Map<String, Account> next = new TreeMap<>(accounts);
-        next.put(key(username), newAccount(username, password, role));
-        commit(next);
+        // Calcul PBKDF2 (lent) HORS du verrou, comme dans login() : les autres threads ne l'attendent pas
+        Account account = newAccount(username, password, role);
+        synchronized (this) {
+            // La vérification d'unicité et l'enregistrement restent ensemble sous le verrou
+            if (accounts.containsKey(key(username))) throw new ServiceException(409, "Cet identifiant existe déjà");
+            Map<String, Account> next = new TreeMap<>(accounts);
+            next.put(key(username), account);
+            commit(next);
+        }
         Log.info("Compte créé : " + username + " (" + role + ")");
     }
 
@@ -133,7 +204,13 @@ public class AuthService {
         Map<String, Account> next = new TreeMap<>(accounts);
         next.remove(key(username));
         commit(next);
-        tokens.values().removeIf(key(username)::equals);   // ses sessions ouvertes sont coupées
+
+        // Ses sessions ouvertes sont coupées
+        String k = key(username);
+        Iterator<Session> it = tokens.values().iterator();
+        while (it.hasNext()) {
+            if (it.next().accountKey.equals(k)) it.remove();
+        }
     }
 
     public synchronized void setUserRole(String username, Role role) throws ServiceException {
@@ -146,23 +223,29 @@ public class AuthService {
         commit(next);
     }
 
-    public List<User> listUsers() {
+    /** Comptes triés par identifiant (ordre de la TreeMap). */
+    public synchronized List<User> listUsers() {
         List<User> out = new ArrayList<>();
         for (Account a : accounts.values()) out.add(toUser(a));
-        out.sort(Comparator.comparing(u -> u.username().toLowerCase(Locale.ROOT)));
         return out;
     }
 
     // ================================================================ utilitaires
 
+    /** Appelée sous le verrou (méthodes synchronized). */
     private Account find(String username) throws ServiceException {
         Account a = username == null ? null : accounts.get(key(username));
         if (a == null) throw new ServiceException(404, "Utilisateur introuvable");
         return a;
     }
 
-    private long adminCount() {
-        return accounts.values().stream().filter(a -> a.role == Role.ADMIN).count();
+    /** Appelée sous le verrou (méthodes synchronized). */
+    private int adminCount() {
+        int n = 0;
+        for (Account a : accounts.values()) {
+            if (a.role == Role.ADMIN) n++;
+        }
+        return n;
     }
 
     private static String key(String username) {
@@ -195,13 +278,13 @@ public class AuthService {
 
     // ================================================================ fichier users.tsv
 
-    private void load() throws IOException {
+    private synchronized void load() throws IOException {
         if (!Files.exists(file)) return;
         Map<String, Account> loaded = new TreeMap<>();
         int lineNo = 0;
         for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
             lineNo++;
-            if (line.isBlank()) continue;
+            if (line.trim().isEmpty()) continue;
             String[] c = line.split("\t");
             try {
                 if (c.length != 4) throw new IllegalArgumentException("4 colonnes attendues");
@@ -210,13 +293,16 @@ public class AuthService {
                 Log.info("users.tsv ligne " + lineNo + " ignorée : " + e.getMessage());
             }
         }
-        accounts = Map.copyOf(loaded);
+        accounts = loaded;
     }
 
-    /** Écrit d'abord le fichier, puis seulement publie le nouvel état : une erreur disque ne laisse pas de compte fantôme. */
-    private void commit(Map<String, Account> next) throws ServiceException {
+    /**
+     * Écrit d'abord le fichier, puis seulement remplace la table en mémoire :
+     * une erreur disque ne laisse pas de compte fantôme. Appelée sous le verrou.
+     */
+    private synchronized void commit(Map<String, Account> next) throws ServiceException {
         write(next);
-        accounts = Map.copyOf(next);
+        accounts = next;
     }
 
     private void write(Map<String, Account> state) throws ServiceException {
