@@ -1,10 +1,14 @@
 package ma.parknet.server.service;
 
-/** Canal vers les agents (implémenté par le serveur TCP). Découple la logique métier du réseau. */
+/**
+ * Canal vers les agents, implémenté par TcpServer.
+ * Découple la logique métier du réseau.
+ * Appelé par ReservationService (threads RMI et REST).
+ */
 public interface AgentGateway {
-    /** Envoie un ordre sur une place et attend l'accusé de réception de l'agent. */
-    void setPlace(String parkingId, String action, int place) throws ServiceException;
+    /** Envoie un ordre sur une place et attend l'accusé de réception de l'agent (5 s max). */
+    void sendPlaceOrder(String parkingId, String action, int place) throws ServiceException;
 
     /** Envoie une commande de simulation (panne, anomalie, remplir...). */
-    void control(String parkingId, String action, int seconds) throws ServiceException;
+    void sendControl(String parkingId, String action, int seconds) throws ServiceException;
 }

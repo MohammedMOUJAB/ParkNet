@@ -7,7 +7,11 @@ import ma.parknet.server.model.*;
 import ma.parknet.server.model.User.Role;
 import ma.parknet.server.service.*;
 
-/** Implémentation RMI : elle délègue aux mêmes services métier que l'API REST. */
+/**
+ * Implémentation RMI : délègue aux mêmes services métier que l'API REST.
+ * Exportée sur le port RMI objet (1100), enregistrée dans le registre (1099).
+ * Utilisée par le thread RMI côté client.
+ */
 public class ParkNetRemoteImpl extends UnicastRemoteObject implements ParkNetRemote {
     private static final long serialVersionUID = 1L;
     private final transient AuthService auth;
@@ -24,40 +28,49 @@ public class ParkNetRemoteImpl extends UnicastRemoteObject implements ParkNetRem
         this.history = history;
     }
 
-    private static boolean admin(User u) { return u.role() == Role.ADMIN; }
+    private static boolean isAdmin(User u) { return u.role() == Role.ADMIN; }
 
     public String login(String username, String password) throws ServiceException {
         return auth.login(username, password);
     }
+
     public List<ParkingInfo> listParkings(String token) throws ServiceException {
         auth.requireUser(token);
-        return parkings.list();
+        return parkings.listParkings();
     }
-    public ParkingInfo getParking(String token, String id) throws ServiceException {
+
+    public ParkingInfo getParking(String token, String parkingId) throws ServiceException {
         auth.requireUser(token);
-        return parkings.info(parkings.get(id));
+        return parkings.getParking(parkingId);
     }
+
     public Reservation reserve(String token, String parkingId, int place, String plate) throws ServiceException {
-        return reservations.reserve(parkingId, place, auth.requireUser(token).username(), plate);
-    }
-    public Reservation checkIn(String token, String id) throws ServiceException {
         User u = auth.requireUser(token);
-        return reservations.checkIn(id, u.username(), admin(u));
+        return reservations.reserve(parkingId, place, u.username(), plate);
     }
-    public Reservation release(String token, String id) throws ServiceException {
+
+    public Reservation checkIn(String token, String reservationId) throws ServiceException {
         User u = auth.requireUser(token);
-        return reservations.release(id, u.username(), admin(u));
+        return reservations.checkIn(reservationId, u.username(), isAdmin(u));
     }
-    public Reservation cancel(String token, String id) throws ServiceException {
+
+    public Reservation release(String token, String reservationId) throws ServiceException {
         User u = auth.requireUser(token);
-        return reservations.cancel(id, u.username(), admin(u));
+        return reservations.release(reservationId, u.username(), isAdmin(u));
     }
+
+    public Reservation cancel(String token, String reservationId) throws ServiceException {
+        User u = auth.requireUser(token);
+        return reservations.cancel(reservationId, u.username(), isAdmin(u));
+    }
+
     public List<Reservation> listReservations(String token) throws ServiceException {
         User u = auth.requireUser(token);
-        return reservations.list(u.username(), admin(u));
+        return reservations.listReservations(u.username(), isAdmin(u));
     }
+
     public List<HistoryEntry> history(String token, int limit) throws ServiceException {
         auth.requireAdmin(token);
-        return history.query(null, null, Math.max(1, Math.min(limit, 1000)));
+        return history.listEntries(null, null, Math.max(1, Math.min(limit, 1000)));
     }
 }

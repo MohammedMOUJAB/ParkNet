@@ -55,11 +55,11 @@ public class TcpServer implements Runnable, AgentGateway {
         Log.info("Serveur TCP arrêté.");
     }
 
-    @Override public void setPlace(String parkingId, String action, int place) throws ServiceException {
+    @Override public void sendPlaceOrder(String parkingId, String action, int place) throws ServiceException {
         connection(parkingId).request(action, place);
     }
 
-    @Override public void control(String parkingId, String action, int seconds) throws ServiceException {
+    @Override public void sendControl(String parkingId, String action, int seconds) throws ServiceException {
         connection(parkingId).send(Json.obj("type", "CONTROL", "action", action, "seconds", seconds));
     }
 
