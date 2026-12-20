@@ -6,10 +6,13 @@ import ma.parknet.server.service.ServiceException;
 
 import java.rmi.registry.LocateRegistry;
 import java.util.*;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 
-/** Client Java dédié : démontre les services RMI, dont un test de réservations simultanées. */
+/**
+ * Client Java de test RMI : démontre les services RMI depuis la console.
+ * Inclut le test de concurrence (option 8) : N threads tentent de réserver
+ * la même place simultanément — résultat attendu : 1 succès, N-1 refus.
+ * Conforme au cours : new Thread(...).start(), wait()/notifyAll(), synchronized.
+ */
 public class RmiTestClient {
     private final ParkNetRemote api;
     private final String token;
@@ -36,38 +39,56 @@ public class RmiTestClient {
 
     private void menu() throws Exception {
         while (true) {
-            System.out.println("""
-
-                ===== ParkNet - client de test RMI =====
-                 1. Lister les parkings
-                 2. Réserver une place
-                 3. Lister les réservations
-                 4. Signaler l'arrivée (check-in)
-                 5. Libérer une place
-                 6. Annuler une réservation
-                 7. Historique (15 dernières lignes)
-                 8. TEST : 50 réservations simultanées de la même place
-                 0. Quitter""");
+            System.out.println("\n===== ParkNet - client de test RMI =====");
+            System.out.println(" 1. Lister les parkings");
+            System.out.println(" 2. Réserver une place");
+            System.out.println(" 3. Lister les réservations");
+            System.out.println(" 4. Signaler l'arrivée (check-in)");
+            System.out.println(" 5. Libérer une place");
+            System.out.println(" 6. Annuler une réservation");
+            System.out.println(" 7. Historique (15 dernières lignes)");
+            System.out.println(" 8. TEST : 50 réservations simultanées de la même place");
+            System.out.println(" 0. Quitter");
             try {
-                switch (ask("Choix")) {
-                    case "1" -> {
-                        for (ParkingInfo p : api.listParkings(token))
-                            System.out.printf("  %-11s %-28s %3d/%3d libres  %5.1f %%  %s%n", p.id(), p.name(),
-                                    p.available(), p.total(), p.occupancyRate(), p.online() ? "EN LIGNE" : "INACTIF");
-                    }
-                    case "2" -> System.out.println("  OK : " + api.reserve(token, ask("Parking (ex. PARKING_01)"),
-                            Integer.parseInt(ask("Numéro de place")), ask("Immatriculation")));
-                    case "3" -> api.listReservations(token).forEach(r -> System.out.println("  " + r));
-                    case "4" -> System.out.println("  OK : " + api.checkIn(token, ask("Id réservation")));
-                    case "5" -> System.out.println("  OK : " + api.release(token, ask("Id réservation")));
-                    case "6" -> System.out.println("  OK : " + api.cancel(token, ask("Id réservation")));
-                    case "7" -> {
-                        for (HistoryEntry e : api.history(token, 15))
-                            System.out.printf("  %tT  %-17s %-11s %s%n", e.time(), e.type(), e.parkingId(), e.message());
-                    }
-                    case "8" -> race();
-                    case "0" -> { return; }
-                    default -> System.out.println("  Choix invalide");
+                String choix = ask("Choix");
+                if ("1".equals(choix)) {
+                    for (ParkingInfo p : api.listParkings(token))
+                        System.out.printf("  %-11s %-28s %3d/%3d libres  %5.1f %%  %s%n",
+                                p.id(), p.name(), p.available(), p.total(),
+                                p.occupancyRate(), p.online() ? "EN LIGNE" : "INACTIF");
+
+                } else if ("2".equals(choix)) {
+                    System.out.println("  OK : " + api.reserve(token,
+                            ask("Parking (ex. PARKING_01)"),
+                            Integer.parseInt(ask("Numéro de place")),
+                            ask("Immatriculation")));
+
+                } else if ("3".equals(choix)) {
+                    for (Reservation r : api.listReservations(token))
+                        System.out.println("  " + r);
+
+                } else if ("4".equals(choix)) {
+                    System.out.println("  OK : " + api.checkIn(token, ask("Id réservation")));
+
+                } else if ("5".equals(choix)) {
+                    System.out.println("  OK : " + api.release(token, ask("Id réservation")));
+
+                } else if ("6".equals(choix)) {
+                    System.out.println("  OK : " + api.cancel(token, ask("Id réservation")));
+
+                } else if ("7".equals(choix)) {
+                    for (HistoryEntry e : api.history(token, 15))
+                        System.out.printf("  %tT  %-17s %-11s %s%n",
+                                e.time(), e.type(), e.parkingId(), e.message());
+
+                } else if ("8".equals(choix)) {
+                    race();
+
+                } else if ("0".equals(choix)) {
+                    return;
+
+                } else {
+                    System.out.println("  Choix invalide");
                 }
             } catch (ServiceException | NumberFormatException e) {
                 System.out.println("  Refusé : " + e.getMessage());
@@ -75,46 +96,110 @@ public class RmiTestClient {
         }
     }
 
+    // ---------------------------------------------------------------------------
+    // Test de concurrence — conforme au cours : new Thread() + wait() / notifyAll()
+    // ---------------------------------------------------------------------------
+
+    /** Objet partagé entre les threads du test de concurrence. */
+    private static class RaceState {
+        boolean go = false;       // drapeau de départ
+        int ok = 0;               // réservations acceptées
+        int refused = 0;          // réservations refusées
+        int errors = 0;           // erreurs réseau
+        int ready = 0;            // threads prêts
+        final List<Reservation> won = new ArrayList<>();
+    }
+
     private void race() throws Exception {
+        // Trouver un parking en ligne avec au moins une place libre
         ParkingInfo target = null;
-        for (ParkingInfo p : api.listParkings(token)) if (p.online() && p.available() > 0) { target = p; break; }
+        for (ParkingInfo p : api.listParkings(token)) {
+            if (p.online() && p.available() > 0) { target = p; break; }
+        }
         if (target == null) {
             System.out.println("  Aucun parking en ligne avec une place libre.");
             return;
         }
-        String id = target.id();
+
+        String parkingId = target.id();
         int place = target.places().lastIndexOf('F') + 1;
         int n = 50;
-        System.out.println("  " + n + " threads tentent de réserver la place " + place + " de " + id + " en même temps...");
-        ExecutorService pool = Executors.newFixedThreadPool(n);
-        CountDownLatch ready = new CountDownLatch(n), go = new CountDownLatch(1);
-        AtomicInteger ok = new AtomicInteger(), refused = new AtomicInteger(), errors = new AtomicInteger();
-        List<Reservation> won = Collections.synchronizedList(new ArrayList<>());
+        System.out.println("  " + n + " threads tentent de réserver la place "
+                + place + " de " + parkingId + " en même temps...");
+
+        RaceState state = new RaceState();
+
+        // Créer et démarrer N threads — conforme au cours
+        Thread[] threads = new Thread[n];
         for (int i = 0; i < n; i++) {
-            int num = i;
-            pool.execute(() -> {
-                ready.countDown();
-                try {
-                    go.await();
-                    won.add(api.reserve(token, id, place, "TEST-" + num));
-                    ok.incrementAndGet();
-                } catch (ServiceException e) {
-                    refused.incrementAndGet();
-                } catch (Exception e) {
-                    errors.incrementAndGet();
+            final int num = i;
+            threads[i] = new Thread(new Runnable() {
+                public void run() {
+                    // Signaler que ce thread est prêt
+                    synchronized (state) {
+                        state.ready++;
+                        state.notifyAll();
+                        // Attendre le signal de départ
+                        while (!state.go) {
+                            try { state.wait(); }
+                            catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                return;
+                            }
+                        }
+                    }
+                    // Tenter la réservation
+                    try {
+                        Reservation r = api.reserve(token, parkingId, place, "TEST-" + num);
+                        synchronized (state) {
+                            state.ok++;
+                            state.won.add(r);
+                        }
+                    } catch (ServiceException e) {
+                        synchronized (state) { state.refused++; }
+                    } catch (Exception e) {
+                        synchronized (state) { state.errors++; }
+                    }
                 }
-            });
+            }, "race-" + i);
+            threads[i].start();
         }
-        ready.await();
-        go.countDown();
-        pool.shutdown();
-        pool.awaitTermination(60, TimeUnit.SECONDS);
-        System.out.println("  Réservations acceptées : " + ok);
-        System.out.println("  Réservations refusées  : " + refused);
-        System.out.println("  Erreurs réseau         : " + errors);
-        System.out.println(ok.get() == 1 && errors.get() == 0
-                ? "  RÉSULTAT : SUCCÈS - aucune double réservation."
-                : ok.get() > 1 ? "  RÉSULTAT : ÉCHEC - double réservation !" : "  RÉSULTAT : non concluant, relancez le test.");
-        for (Reservation r : won) api.cancel(token, r.id);
+
+        // Attendre que tous les threads soient prêts
+        synchronized (state) {
+            while (state.ready < n) {
+                try { state.wait(); }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            // Donner le signal de départ à tous en même temps
+            state.go = true;
+            state.notifyAll();
+        }
+
+        // Attendre la fin de tous les threads
+        for (Thread t : threads) t.join();
+
+        // Afficher les résultats
+        System.out.println("  Réservations acceptées : " + state.ok);
+        System.out.println("  Réservations refusées  : " + state.refused);
+        System.out.println("  Erreurs réseau         : " + state.errors);
+        if (state.ok == 1 && state.errors == 0) {
+            System.out.println("  RÉSULTAT : SUCCÈS - aucune double réservation.");
+        } else if (state.ok > 1) {
+            System.out.println("  RÉSULTAT : ÉCHEC - double réservation détectée !");
+        } else {
+            System.out.println("  RÉSULTAT : non concluant, relancez le test.");
+        }
+
+        // Annuler la réservation gagnante pour remettre le parking dans son état initial
+        synchronized (state) {
+            for (Reservation r : state.won) {
+                try { api.cancel(token, r.id); }
+                catch (ServiceException ignored) {}
+            }
+        }
     }
 }
