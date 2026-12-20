@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { api } from '../api';
+import { login, register } from '../api';
 import type { Session } from '../api';
 import { Car } from '../anim';
 
@@ -15,8 +15,8 @@ export function Login({ onLogin }: { onLogin: (s: Session) => void }) {
     e.preventDefault();
     setBusy(true); setError('');
     try {
-      if (signup) await api('auth/register', 'POST', { username, password });
-      onLogin(await api<Session>('auth/login', 'POST', { username, password }));
+      // L'inscription renvoie directement la session : pas de seconde connexion
+      onLogin(signup ? await register(username, password) : await login(username, password));
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);

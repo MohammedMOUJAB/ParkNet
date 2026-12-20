@@ -54,8 +54,8 @@ public class RmiTestClient {
                 if ("1".equals(choix)) {
                     for (ParkingInfo p : api.listParkings(token))
                         System.out.printf("  %-11s %-28s %3d/%3d libres  %5.1f %%  %s%n",
-                                p.id(), p.name(), p.available(), p.total(),
-                                p.occupancyRate(), p.online() ? "EN LIGNE" : "INACTIF");
+                                p.parkingId(), p.name(), p.availablePlaces(), p.totalPlaces(),
+                                p.occupancyRate(), p.status());
 
                 } else if ("2".equals(choix)) {
                     System.out.println("  OK : " + api.reserve(token,
@@ -114,14 +114,14 @@ public class RmiTestClient {
         // Trouver un parking en ligne avec au moins une place libre
         ParkingInfo target = null;
         for (ParkingInfo p : api.listParkings(token)) {
-            if (p.online() && p.available() > 0) { target = p; break; }
+            if (p.status() != ParkingStatus.INACTIF && p.availablePlaces() > 0) { target = p; break; }
         }
         if (target == null) {
             System.out.println("  Aucun parking en ligne avec une place libre.");
             return;
         }
 
-        String parkingId = target.id();
+        String parkingId = target.parkingId();
         int place = target.places().lastIndexOf('F') + 1;
         int n = 50;
         System.out.println("  " + n + " threads tentent de réserver la place "
