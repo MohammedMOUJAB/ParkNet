@@ -1,12 +1,11 @@
 package ma.parknet.server.rmi;
 
-import ma.parknet.server.model.*;
-import ma.parknet.server.model.User.Role;
-import ma.parknet.server.service.*;
-
 import java.rmi.RemoteException;
 import java.rmi.server.UnicastRemoteObject;
 import java.util.List;
+import ma.parknet.server.model.*;
+import ma.parknet.server.model.User.Role;
+import ma.parknet.server.service.*;
 
 /** Implémentation RMI : elle délègue aux mêmes services métier que l'API REST. */
 public class ParkNetRemoteImpl extends UnicastRemoteObject implements ParkNetRemote {
@@ -31,30 +30,30 @@ public class ParkNetRemoteImpl extends UnicastRemoteObject implements ParkNetRem
         return auth.login(username, password);
     }
     public List<ParkingInfo> listParkings(String token) throws ServiceException {
-        auth.require(token);
+        auth.requireUser(token);
         return parkings.list();
     }
     public ParkingInfo getParking(String token, String id) throws ServiceException {
-        auth.require(token);
+        auth.requireUser(token);
         return parkings.info(parkings.get(id));
     }
     public Reservation reserve(String token, String parkingId, int place, String plate) throws ServiceException {
-        return reservations.reserve(parkingId, place, auth.require(token).username(), plate);
+        return reservations.reserve(parkingId, place, auth.requireUser(token).username(), plate);
     }
     public Reservation checkIn(String token, String id) throws ServiceException {
-        User u = auth.require(token);
+        User u = auth.requireUser(token);
         return reservations.checkIn(id, u.username(), admin(u));
     }
     public Reservation release(String token, String id) throws ServiceException {
-        User u = auth.require(token);
+        User u = auth.requireUser(token);
         return reservations.release(id, u.username(), admin(u));
     }
     public Reservation cancel(String token, String id) throws ServiceException {
-        User u = auth.require(token);
+        User u = auth.requireUser(token);
         return reservations.cancel(id, u.username(), admin(u));
     }
     public List<Reservation> listReservations(String token) throws ServiceException {
-        User u = auth.require(token);
+        User u = auth.requireUser(token);
         return reservations.list(u.username(), admin(u));
     }
     public List<HistoryEntry> history(String token, int limit) throws ServiceException {
