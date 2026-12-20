@@ -2,6 +2,7 @@ package ma.parknet.server.service;
 
 import java.util.*;
 import ma.parknet.common.Log;
+import ma.parknet.common.Protocol;
 import ma.parknet.server.model.*;
 import ma.parknet.server.model.Reservation.Status;
 
@@ -82,7 +83,6 @@ public class ParkingService {
             event("ALERTE_SEUIL", p.id,
                     "Taux d'occupation de " + Math.round(i.occupancyRate()) + " % (seuil : " + i.threshold() + " %)");
         } else if (p.isAlerting() && i.occupancyRate() < i.threshold() - 3) {
-            // Hystérésis : évite les alertes en rafale
             p.setAlerting(false);
             event("ALERTE_SEUIL_LEVEE", p.id,
                     "Le taux d'occupation est redescendu à " + Math.round(i.occupancyRate()) + " %");
@@ -119,10 +119,12 @@ public class ParkingService {
     }
 
     public void onAgentEvent(String id, String type, String message) {
-        if ("ENTRY".equals(type) || "EXIT".equals(type)) {
-            history.addEntry(type.equals("ENTRY") ? "ENTREE" : "SORTIE", id, "", message);
-        } else if ("FULL".equals(type) || "SPACE_AVAILABLE".equals(type) || "ANOMALY".equals(type)) {
-            String mapped = "FULL".equals(type) ? "COMPLET" : "ANOMALY".equals(type) ? "ANOMALIE" : "ALERTE_SEUIL_LEVEE";
+        if (Protocol.EVENT_ENTRY.equals(type) || Protocol.EVENT_EXIT.equals(type)) {
+            history.addEntry(Protocol.EVENT_ENTRY.equals(type) ? "ENTREE" : "SORTIE", id, "", message);
+        } else if (Protocol.EVENT_FULL.equals(type) || Protocol.EVENT_SPACE_AVAILABLE.equals(type)
+                || Protocol.EVENT_ANOMALY.equals(type)) {
+            String mapped = Protocol.EVENT_FULL.equals(type) ? "COMPLET"
+                    : Protocol.EVENT_ANOMALY.equals(type) ? "ANOMALIE" : "ALERTE_SEUIL_LEVEE";
             event(mapped, id, message);
         } else {
             history.addEntry("CONNEXION", id, "", type + " : " + message);
@@ -145,16 +147,18 @@ public class ParkingService {
         char[] places;
         synchronized (p) { places = p.getPlaces().toCharArray(); }
         for (int i = 0; i < places.length; i++) {
-            if (places[i] == 'R' || places[i] == 'U') places[i] = 'F';
+            if (places[i] == Protocol.STATE_RESERVED || places[i] == Protocol.STATE_IN_USE)
+                places[i] = Protocol.STATE_FREE;
         }
         for (Reservation r : reservations.activeFor(p.id)) {
             if (r.place <= places.length)
-                places[r.place - 1] = r.getStatus() == Status.IN_USE ? 'U' : 'R';
+                places[r.place - 1] = r.getStatus() == Status.IN_USE
+                        ? Protocol.STATE_IN_USE : Protocol.STATE_RESERVED;
         }
         int free = 0, reserved = 0;
         for (char c : places) {
-            if (c == 'F') free++;
-            else if (c == 'R') reserved++;
+            if (c == Protocol.STATE_FREE) free++;
+            else if (c == Protocol.STATE_RESERVED) reserved++;
         }
         int total = places.length;
         double rate = total == 0 ? 0 : Math.round((total - free) * 1000.0 / total) / 10.0;

@@ -1,5 +1,6 @@
 package ma.parknet.server.service;
 
+import ma.parknet.common.Protocol;
 import java.util.*;
 import ma.parknet.server.model.*;
 import ma.parknet.server.model.Reservation.Status;
@@ -59,7 +60,7 @@ public class ReservationService {
 
         try {
             // Confirmation côté agent — vérifie que la place est physiquement libre
-            agents.sendPlaceOrder(parkingId, "RESERVE", place);
+            agents.sendPlaceOrder(parkingId, Protocol.ACTION_RESERVE, place);
         } catch (ServiceException e) {
             synchronized (locks) { locks.remove(k, r); }
             throw e;
@@ -84,10 +85,15 @@ public class ReservationService {
 
     public Reservation checkIn(String id, String username, boolean admin) throws ServiceException {
         Reservation r = find(id, username, admin);
+        // Vérification du statut sous verrou
         synchronized (r) {
             if (r.getStatus() != Status.ACTIVE)
                 throw new ServiceException(409, "Cette réservation n'est plus active");
-            agents.sendPlaceOrder(r.parkingId, "CHECK_IN", r.place);
+        }
+        // Appel réseau HORS du verrou — règle README §6.3
+        agents.sendPlaceOrder(r.parkingId, Protocol.ACTION_CHECK_IN, r.place);
+        // Mise à jour du statut sous verrou
+        synchronized (r) {
             r.setStatus(Status.IN_USE);
         }
         record("RESERVATION", r, username, "Arrivée sur la place réservée " + r.place + " (" + r.id + ")");
@@ -122,7 +128,7 @@ public class ReservationService {
     private void end(Reservation r, Status finalStatus) {
         // L'ordre FREE part avant de rendre la clé : un nouveau RESERVE passera forcément après.
         try {
-            agents.sendPlaceOrder(r.parkingId, "FREE", r.place);
+            agents.sendPlaceOrder(r.parkingId, Protocol.ACTION_FREE, r.place);
         } catch (ServiceException ignored) {
             // Agent hors ligne : il se resynchronisera à sa reconnexion.
         }
