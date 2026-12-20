@@ -2,7 +2,7 @@
 
 > Fichier temporaire. Il sera remplacé par le vrai guide d'installation (livrable 9) à la fin du projet.
 > Tout le code doit respecter ce fichier. Pour changer une règle, ouvrez une issue et obtenez l'accord des 3 lots.
-> Détails et justifications : `DOCUMENT_CADRAGE_PROVISOIRE.md`.
+> Détails et justifications : `docs/DOCUMENT_CADRAGE.md`.
 
 ---
 
@@ -138,7 +138,8 @@ Portées : `agent`, `server`, `rmi`, `api`, `web`, `common`, `config`. Exemple :
 |---|---|---|
 | Clé JSON | `camelCase` | `parkingId`, `availablePlaces` |
 | Valeur de `type` (TCP) | `UPPER_SNAKE_CASE` | `REGISTER`, `SET_PLACE` |
-| Date | ISO-8601 texte | `2026-05-12T14:03:22` |
+| Date | ISO-8601 texte (UDP, fichiers) | `2026-05-12T14:03:22` |
+| Date dans l'API REST et RMI | millisecondes depuis 1970 (`long`) | `1766246362000` |
 | Clé `.properties` | minuscules, séparées par des points | `udp.interval.ms` |
 | Identifiant de parking | `PARKING_` + 2 chiffres | `PARKING_01` |
 | Fichier de config agent | `parkingNN.properties` | `parking01.properties` |
@@ -148,9 +149,11 @@ Portées : `agent`, `server`, `rmi`, `api`, `web`, `common`, `config`. Exemple :
 ### États, statuts et types (à écrire **exactement** ainsi, partout)
 - **État d'une place** (1 caractère) : `F` libre, `O` occupée, `R` réservée, `U` utilisée.
 - **Statut d'un parking** : `EN_LIGNE`, `COMPLET`, `ALERTE_SEUIL`, `INACTIF`. Priorité d'affichage : `INACTIF` > `COMPLET` > `ALERTE_SEUIL` > `EN_LIGNE`.
-- **Statut d'une réservation** : `ACTIVE`, `ANNULEE`, `LIBEREE`.
+- **Statut d'une réservation** : `ACTIVE` (créée, place `R`), `UTILISEE` (arrivée enregistrée par `checkIn`, place `U`), `LIBEREE` (place rendue), `ANNULEE`, `EXPIREE`. `EN_ATTENTE` n'existe que dans le serveur, pendant l'attente de l'ACK de l'agent : un client ne le reçoit jamais.
 - **Rôle** : `ADMIN`, `USER`.
-- **Type d'historique** : `ENTREE`, `SORTIE`, `RESERVATION`, `ANNULATION`, `LIBERATION`, `ALERTE_SEUIL`, `COMPLET`, `ANOMALIE`, `AGENT_INACTIF`, `AGENT_RECONNECTE`, `CONNEXION`.
+- **Type d'historique** (un type d'alerte en est un sous-ensemble) : `ENTREE`, `SORTIE`, `RESERVATION`, `ARRIVEE`, `ANNULATION`, `LIBERATION`, `EXPIRATION`, `ALERTE_SEUIL`, `ALERTE_SEUIL_LEVEE`, `SEUIL_MODIFIE`, `COMPLET`, `PLACES_DISPONIBLES`, `ANOMALIE`, `AGENT_INACTIF`, `AGENT_RECONNECTE`, `CONNEXION`.
+  Correspondance avec les événements de l'agent : `ENTRY` → `ENTREE`, `EXIT` → `SORTIE`, `FULL` → `COMPLET`, `SPACE_AVAILABLE` → `PLACES_DISPONIBLES`, `ANOMALY` → `ANOMALIE`.
+- **Alerte active** (champ `active` de `Alert`) : `COMPLET` jusqu'à `PLACES_DISPONIBLES`, `ALERTE_SEUIL` jusqu'à `ALERTE_SEUIL_LEVEE`, `AGENT_INACTIF` jusqu'à `AGENT_RECONNECTE`. `ANOMALIE` est ponctuelle : `active = false`. **[À VALIDER]**
 - **Événement agent** (`event`) : `ENTRY`, `EXIT`, `FULL`, `SPACE_AVAILABLE`, `ANOMALY`.
 - **Action `SET_PLACE`** : `RESERVE`, `CHECK_IN`, `FREE`.
 
@@ -166,7 +169,10 @@ Portées : `agent`, `server`, `rmi`, `api`, `web`, `common`, `config`. Exemple :
 | RMI | `1099` (objet `1100`) | Interface `ParkNetRemote`, modèles `Serializable` |
 
 Aucun port, délai ou seuil n'est écrit dans le code : tout vient des fichiers `.properties` via `Config`.
-Spécification complète (champs, routes, interface RMI) : `DOCUMENT_CADRAGE_PROVISOIRE.md`, §4.
+Spécification complète (champs, routes, interface RMI) : `docs/DOCUMENT_CADRAGE.md`, §4.
+
+Codes HTTP que `RestController` déduit de `ServiceException.status` : `400` requête invalide, `401` non connecté, `403` rôle insuffisant, `404` introuvable, `405` méthode non autorisée, `409` conflit (place déjà prise), `413` corps trop gros, `503` agent injoignable ou sans réponse.
+L'ACK d'un ordre `SET_PLACE` est attendu **3 s** (valeur du `TcpServer`).
 
 ---
 
@@ -204,17 +210,19 @@ Personne n'écrit une chaîne comme `"SET_PLACE"` ou un caractère comme `'F'` e
 | `ParkingInfo` (record) | `parkingId`, `name`, `city`, `address`, `totalPlaces`, `occupiedPlaces`, `availablePlaces`, `reservedPlaces`, `occupancyRate` (0 à 100), `status` (`ParkingStatus`), `threshold`, `lastSeen` (ms), `places` (chaîne `F/O/R/U`) |
 | `Reservation` | `id`, `parkingId`, `place`, `username`, `plate`, `status` (`ReservationStatus`), `createdAt`, `expiresAt` |
 | `HistoryEntry` (record) | `time`, `type` (`HistoryType`), `parkingId`, `username`, `message` |
-| `Alert` (record) | `time`, `type`, `parkingId`, `message`, `active` |
+| `Alert` (record) | `time`, `type` (`HistoryType`), `parkingId`, `message`, `active` (règle du §3) |
 | `User` | `username`, `role` (`Role`). Le hash du mot de passe ne sort jamais du serveur |
-| Enums | `Role`, `ParkingStatus`, `ReservationStatus`, `HistoryType`. Valeurs exactement celles du §3 |
-| `ServiceException` | `extends Exception`, `int status` (400, 401, 403, 404, 409) + message lisible. Située dans `server/service`, propriétaire Lot B |
+| Enums | `Role`, `ParkingStatus`, `ReservationStatus`, `HistoryType` : quatre fichiers de premier niveau dans `server/model/`, pas d'enum imbriqué dans `User` ou `Reservation`. Valeurs exactement celles du §3 |
+| `ServiceException` | `extends Exception`, `int status` (codes du §4) + message lisible. Située dans `server/service`, propriétaire Lot B |
 
 ### 5.4 Lot A : `agent/`
 
 | Classe | Contenu public |
 |---|---|
 | `ParkingAgent` | `main(String[] args)`, avec `args[0]` = chemin du `.properties`. Threads nommés `simulation`, `udp-sender`, `tcp-reader`, `tcp-writer` |
-| `ParkingLot` | Ressource partagée, toutes les méthodes `synchronized` : `snapshot()`, `count(char state)`, `total()`, `occupyRandom()`, `freeRandom()`, `apply(String action, int place)` (renvoie `null` si OK, sinon le message d'erreur), `sync(Map<Integer, Character>)` |
+| `ParkingLot` | Ressource partagée, toutes les méthodes `synchronized` : `snapshot()`, `count(char state)`, `total()`, `occupyRandom()`, `freeRandom()`, `apply(String action, int place)` (renvoie `null` si OK, sinon le message d'erreur), `sync(Map<Integer, Character>)`, `pollFullTransition()`, `ParkingLot.countIn(snapshot, state)` (statique) |
+
+Internes au Lot A, que personne d'autre n'appelle : `AgentState`, `EventOutbox`, `TcpLink`, `AgentCommands`, `AgentConsole`, `SimulationThread`, `UdpSenderThread`, `TcpReaderThread`, `TcpWriterThread`.
 
 Ce que les autres lots peuvent compter dessus :
 - **Commandes `CONTROL` acceptées** : `OUTAGE` (avec `seconds`), `ANOMALY`, `FILL`, `EMPTY`, `AUTO`.
@@ -225,13 +233,13 @@ Ce que les autres lots peuvent compter dessus :
 
 | Classe | Package | Méthodes publiques |
 |---|---|---|
-| `CentralServer` | `server` | `main(String[] args)`, avec `args[0]` = `server.properties`. Démarre UDP, TCP, watchdog, RMI et `RestController` |
-| `AuthService` | `service` | `login(username, password)` renvoie le token, `logout(token)`, `requireUser(token)` (401), `requireAdmin(token)` (403), `createUser(username, password, role)`, `deleteUser(username)`, `setUserRole(username, role)`, `listUsers()` |
+| `CentralServer` | `server` | `main(String[] args)`, avec `args[0]` = `server.properties`. Démarre UDP, TCP, watchdog, RMI et `RestController`. Aucun serveur WebSocket : le front fait du polling toutes les 2 s |
+| `AuthService` | `service` | `AuthService(Config)`, `login(username, password)` renvoie le token, `logout(token)`, `requireUser(token)` (401), `requireAdmin(token)` (403), `createUser(username, password, role)`, `deleteUser(username)`, `setUserRole(username, role)`, `listUsers()` |
 | `ParkingService` | `service` | `listParkings()`, `searchParkings(query, city, onlyAvailable)`, `getParking(parkingId)`, `getGlobalOccupancyRate()`, `getGlobalThreshold()`, `setGlobalThreshold(value, adminUsername)` |
-| `ReservationService` | `service` | `reserve(parkingId, place, username, plate)`, `cancel(reservationId, username, isAdmin)`, `checkIn(...)`, `release(...)`, `listReservations(username, isAdmin)`. Mêmes noms en REST et en RMI |
-| `HistoryService` | `service` | `addEntry(type, parkingId, username, message)`, `listEntries(typeOrNull, parkingIdOrNull, limit)`, `exportCsv()` renvoie le texte CSV |
-| `NotificationService` | `service` | `publishAlert(type, parkingId, message)`, `listAlerts()` |
-| `AgentGateway` | `service` | Interface implémentée par `TcpServer` : `sendPlaceOrder(parkingId, action, place)` (attend l'ACK, 5 s max), `sendControl(parkingId, action, seconds)` |
+| `ReservationService` | `service` | `reserve(parkingId, place, username, plate)`, `cancel(reservationId, username, isAdmin)`, `checkIn(...)`, `release(...)`, `listReservations(username, isAdmin)`. Mêmes noms en REST et en RMI. Statuts : `ReservationStatus` (§3) |
+| `HistoryService` | `service` | `addEntry(HistoryType type, parkingId, username, message)`, `listEntries(HistoryType typeOrNull, parkingIdOrNull, limit)`, `exportCsv()` renvoie le texte CSV |
+| `NotificationService` | `service` | `publishAlert(HistoryType type, parkingId, message)`, `listAlerts()` renvoie `List<Alert>` (champ `active` compris) |
+| `AgentGateway` | `service` | Interface implémentée par `TcpServer` : `sendPlaceOrder(parkingId, action, place)` (attend l'ACK, 3 s max), `sendControl(parkingId, action, seconds)` |
 | `ParkNetRemote` | `rmi` | Interface RMI. Liste des méthodes : `DOCUMENT_CADRAGE.md` §4.7 |
 | `RmiTestClient` | `client` | `main(String[] args)` : démo RMI en console |
 | `TestConcurrenceReservations` | `client` | `main(String[] args)` : nombre de threads, `parkingId`, `place`. Affiche `N succès, M refus` |
@@ -242,9 +250,28 @@ Internes au Lot B, que personne d'autre n'appelle : `UdpServer`, `TcpServer`, `A
 
 | Composant | Contenu |
 |---|---|
-| `RestController` | `RestController(Config, AuthService, ParkingService, ReservationService, HistoryService, NotificationService)`, `start()`, `stop()`. Le Lot B l'appelle dans `CentralServer`. Aucune règle métier dedans : il traduit HTTP vers un appel de service, et `ServiceException.status` vers le code HTTP |
-| Pages du front | `login`, `dashboard`, `parking-detail`, `reservations`, `alerts`, `admin` (un fichier par page, noms en minuscules avec tirets) |
-| Fichier d'appels API | `frontend/api.js` (ou `.ts`) : **tous** les appels au serveur y passent. Une fonction par route du §4.8, nommée comme la méthode de service (`listParkings`, `reserve`, `cancel`…) |
+| `RestController` | `RestController(Config, AuthService, ParkingService, ReservationService, HistoryService, NotificationService, AgentGateway)`, `start()`, `stop()`. Le 7e paramètre sert à la seule route `POST /api/parkings/{id}/control`. Le Lot B l'appelle dans `CentralServer`. Aucune règle métier dedans : il traduit HTTP vers un appel de service, et `ServiceException.status` vers le code HTTP |
+| Pages du front | `login`, `dashboard`, `parking-detail`, `reservations`, `alerts`, `admin` (un fichier par page dans `frontend/src/pages/`, noms en minuscules avec tirets). Deux fichiers qui ne diffèrent que par la casse sont interdits : Windows n'en garde qu'un et `git pull` échoue |
+| Fichier d'appels API | `frontend/src/api.ts` : **tous** les appels au serveur y passent. Une fonction par route du §4.8, nommée comme la méthode de service (`listParkings`, `reserve`, `cancel`…) |
+
+### 5.7 Écarts constatés entre les lots (état de `main` au 20/12)
+
+Le contrat de ce README est la référence. Les écarts 1 à 8 empêchent aujourd'hui `main` de compiler (48 erreurs, aucune dans `agent/` ni `common/`). Chaque ligne a un seul responsable.
+
+| # | Écart | Resp. | Correction |
+|---|---|---|---|
+| 1 | `Role`, `ParkingStatus`, `ReservationStatus`, `HistoryType` et `Alert` n'existent pas dans `server/model/`, alors que `AuthService` et `RestController` les importent. `Role` est un enum imbriqué dans `User` | B | Créer les 5 fichiers (§5.3), retirer `User.Role` |
+| 2 | `ParkingInfo` du serveur : `id`, `total`, `available`, `occupied`, `reserved`, `online`, `alerting`. Contrat, `RestController` et `api.ts` : `parkingId`, `totalPlaces`, `availablePlaces`, `occupiedPlaces`, `reservedPlaces`, `status` | B | Aligner le record sur le §5.3, puis vérifier `ParkNetRemoteImpl` et `RmiTestClient` |
+| 3 | `Reservation.Status` : `PENDING`, `ACTIVE`, `IN_USE`, `COMPLETED`, `CANCELLED`, `EXPIRED`. Contrat : §3. Le front se contredit : `api.ts` attend `ANNULEE` et `LIBEREE`, `reservations.tsx` attend les noms anglais | B puis C | B renomme. C aligne `reservations.tsx` et `api.ts` (`UTILISEE`, `EXPIREE`). **[À VALIDER]** : `UTILISEE` et `EXPIREE` sont deux valeurs ajoutées au contrat initial |
+| 4 | Types d'historique écrits par le serveur : `CANCELLATION`, `CHECK_IN`, `RELEASE`, `EXPIRATION` en anglais. `SPACE_AVAILABLE` classé en `ALERTE_SEUIL_LEVEE`, les événements inconnus en `CONNEXION`, le changement de seuil en `ALERTE_SEUIL` | B | Utiliser la liste et la correspondance du §3 |
+| 5 | `HistoryService` manipule le type en `String`, `RestController` lui passe un `HistoryType` | B | `addEntry(HistoryType, …)` et `listEntries(HistoryType, …)` |
+| 6 | `NotificationService.listAlerts()` renvoie `List<Map>` sans `active`. `RestController` et le front attendent `List<Alert>` avec `active` | B | Renvoyer `List<Alert>` selon la règle du §3 |
+| 7 | `CentralServer` appelle l'ancien `RestController` (9 arguments) et `new AuthService(Path)`. Constructeurs actuels : `RestController(Config, …, AgentGateway)` et `AuthService(Config)` | B | Mettre à jour `CentralServer` |
+| 8 | `WebSocketServer` appelle `auth.require(...)`, qui n'existe plus, et `CentralServer` le démarre. Le front fait du polling (`hooks.ts`) | B | Supprimer `WebSocketServer`, `ws.port`, `NotificationService.subscribe` et `stateChanged`. Décision à confirmer en réunion |
+| 9 | Routes ajoutées dans `RestController` et absentes du cadrage : `POST /api/register`, `POST /api/logout`, `PUT /api/users/{username}`, `GET /api/export/stats-occupation.csv` | C | Ajoutées au cadrage §4.8 dans cette PR |
+| 10 | Délai d'ACK : 3 s dans `TcpServer`, 5 s dans le cadrage | tous | Cadrage corrigé à 3 s dans cette PR |
+| 11 | `frontend/src/pages/` : `Admin.tsx` et `admin.tsx`, `Dashboard.tsx` et `dashboard.tsx`, `Login.tsx` et `login.tsx`, `Reservations.tsx` et `reservations.tsx`. `App.tsx` n'importe que les minuscules. Sous Windows, `git pull` échoue | C | `git rm` des 4 fichiers en majuscules. Décider du sort de `History.tsx`, `Notifications.tsx`, `Stats.tsx` et `ParkingDetail.tsx`, que `App.tsx` n'importe pas |
+| 12 | Agent et serveur | A | Aucun écart relevé : mêmes messages et mêmes champs dans `TcpServer`, `UdpServer`, `Parking.update` et l'agent. Pas encore testé avec le vrai serveur, puisque `main` ne compile pas |
 
 ---
 ## 6. Règles de concurrence (obligatoires)
