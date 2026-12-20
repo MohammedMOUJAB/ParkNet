@@ -1,22 +1,30 @@
 package ma.parknet.agent;
 
+import java.util.Arrays;
+import java.util.Map;
 import java.util.Random;
+import ma.parknet.common.Protocol;
 
 /**
- * Ressource partagée de l'agent : les places du parking.
- * Elle est modifiée par le thread de simulation ET par le thread TCP (ordres du serveur),
- * et lue par le thread UDP : toutes les méthodes sont donc synchronized.
- *
- * États : F = libre, O = occupée, R = réservée, U = occupée par le titulaire d'une réservation.
+ * Places du parking, partagées par trois threads : la simulation (entrées/sorties),
+ * le lecteur TCP (ordres du serveur) et l'envoi UDP (lecture de l'état).
+ * Toute méthode qui lit ou écrit le tableau est synchronized : un ordre du serveur et une entrée
+ * simulée sur la même place ne peuvent pas s'exécuter en même temps.
  */
 public class ParkingLot {
+
+    public enum FullTransition { NONE, BECAME_FULL, BECAME_AVAILABLE }
+
     private final char[] places;
     private final Random random = new Random();
+    private boolean wasFull = false;
 
     public ParkingLot(int total) {
         places = new char[total];
-        java.util.Arrays.fill(places, 'F');
+        Arrays.fill(places, Protocol.STATE_FREE);
     }
+
+    public int total() { return places.length; }
 
     public synchronized String snapshot() { return new String(places); }
 
@@ -26,18 +34,64 @@ public class ParkingLot {
         return n;
     }
 
-    public int total() { return places.length; }
+    /** Compte dans un instantané déjà pris : évite de mélanger deux lectures faites à des moments différents. */
+    public static int countIn(String snapshot, char state) {
+        int n = 0;
+        for (int i = 0; i < snapshot.length(); i++) if (snapshot.charAt(i) == state) n++;
+        return n;
+    }
 
-    /** Occupe une place libre au hasard. Retourne son numéro (1..N) ou -1. */
-    public synchronized int occupyRandom() { return swapRandom('F', 'O'); }
+    /** @return le numéro (1..N) de la place occupée, ou -1 si aucune place libre */
+    public synchronized int occupyRandom() { return swapRandom(Protocol.STATE_FREE, Protocol.STATE_OCCUPIED); }
 
-    /** Libère une place occupée (non réservée) au hasard. Retourne son numéro ou -1. */
-    public synchronized int freeRandom() { return swapRandom('O', 'F'); }
+    /** Ne touche jamais aux places réservées ou utilisées par un titulaire. @return le numéro libéré, ou -1 */
+    public synchronized int freeRandom() { return swapRandom(Protocol.STATE_OCCUPIED, Protocol.STATE_FREE); }
+
+    /**
+     * Applique un ordre du serveur de façon atomique.
+     * Le test « la place est libre » et le changement d'état se font sous le même verrou :
+     * c'est ce qui rend le refus fiable quand une entrée simulée arrive en même temps qu'une réservation.
+     *
+     * @return null si l'ordre est appliqué, sinon la raison du refus (renvoyée au serveur dans l'ACK)
+     */
+    public synchronized String apply(String action, int place) {
+        if (action == null) return "Action absente";
+        if (place < 1 || place > places.length) return "Place inexistante";
+        int i = place - 1;
+        return switch (action) {
+            case Protocol.ACTION_RESERVE ->
+                    transition(i, Protocol.STATE_FREE, Protocol.STATE_RESERVED, "Cette place vient d'être occupée");
+            case Protocol.ACTION_CHECK_IN ->
+                    transition(i, Protocol.STATE_RESERVED, Protocol.STATE_IN_USE, "La place n'est pas à l'état réservé");
+            case Protocol.ACTION_FREE -> release(i);
+            default -> "Action inconnue : " + action;
+        };
+    }
+
+    /** Après (re)connexion, le serveur fait foi pour les réservations : on aligne les places R et U sur sa liste. */
+    public synchronized void sync(Map<Integer, Character> reservations) {
+        for (int i = 0; i < places.length; i++) {
+            Character state = reservations.get(i + 1);
+            if (state != null) places[i] = state;
+            else if (places[i] == Protocol.STATE_RESERVED || places[i] == Protocol.STATE_IN_USE) places[i] = Protocol.STATE_FREE;
+        }
+    }
+
+    /**
+     * Signale le passage à « complet » ou le retour de places libres, une seule fois par changement.
+     * Le test et la mise à jour de wasFull sont atomiques : deux threads ne peuvent pas annoncer le même événement.
+     */
+    public synchronized FullTransition pollFullTransition() {
+        boolean full = count(Protocol.STATE_FREE) == 0;
+        if (full == wasFull) return FullTransition.NONE;
+        wasFull = full;
+        return full ? FullTransition.BECAME_FULL : FullTransition.BECAME_AVAILABLE;
+    }
 
     private int swapRandom(char from, char to) {
-        int n = count(from);
-        if (n == 0) return -1;
-        int k = random.nextInt(n);
+        int candidates = count(from);
+        if (candidates == 0) return -1;
+        int k = random.nextInt(candidates);
         for (int i = 0; i < places.length; i++) {
             if (places[i] == from && k-- == 0) {
                 places[i] = to;
@@ -47,36 +101,14 @@ public class ParkingLot {
         return -1;
     }
 
-    /**
-     * Applique un ordre du serveur de façon atomique.
-     * Retourne null en cas de succès, sinon la raison du refus.
-     */
-    public synchronized String apply(String action, int place) {
-        if (place < 1 || place > places.length) return "Place inexistante";
-        int i = place - 1;
-        switch (action) {
-            case "RESERVE":
-                if (places[i] != 'F') return "Cette place vient d'être occupée";
-                places[i] = 'R';
-                return null;
-            case "CHECK_IN":
-                if (places[i] != 'R') return "La place n'est pas à l'état réservé";
-                places[i] = 'U';
-                return null;
-            case "FREE":
-                if (places[i] == 'R' || places[i] == 'U') places[i] = 'F';
-                return null;
-            default:
-                return "Action inconnue : " + action;
-        }
+    private String transition(int i, char from, char to, String refusal) {
+        if (places[i] != from) return refusal;
+        places[i] = to;
+        return null;
     }
 
-    /** Resynchronisation après (re)connexion : le serveur fait foi pour les réservations. */
-    public synchronized void sync(java.util.Map<Integer, Character> reservations) {
-        for (int i = 0; i < places.length; i++) {
-            Character s = reservations.get(i + 1);
-            if (s != null) places[i] = s;
-            else if (places[i] == 'R' || places[i] == 'U') places[i] = 'F';
-        }
+    private String release(int i) {
+        if (places[i] == Protocol.STATE_RESERVED || places[i] == Protocol.STATE_IN_USE) places[i] = Protocol.STATE_FREE;
+        return null;
     }
 }
