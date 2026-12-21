@@ -18,12 +18,17 @@ import ma.parknet.common.Protocol;
  * Thread « tcp-reader » : maintient la connexion TCP avec le serveur et lit ses messages ligne par ligne.
  * Séquence : connexion, envoi de REGISTER, réception de REGISTERED (session + réservations), puis boucle de lecture.
  * Les ordres SET_PLACE sont appliqués sur ParkingLot et acquittés immédiatement (le serveur attend l'ACK).
- * Si la connexion tombe, la boucle externe se reconnecte après RECONNECT_DELAY_MS, sauf pendant une panne simulée.
+ * Si la connexion tombe, la boucle externe se reconnecte, sauf pendant une panne simulée :
+ * après 1 s si l'agent était enregistré (le serveur est joignable), après 3 s sinon.
+ * À chaque enregistrement, la liste de réservations du serveur fait foi (ParkingLot.sync).
  */
 public class TcpReaderThread implements Runnable {
     private static final int CONNECT_TIMEOUT_MS = 3000;
     private static final int REGISTER_TIMEOUT_MS = 10_000;
+    /** Serveur injoignable, ou enregistrement refusé : on espace les essais pour ne pas le harceler. */
     private static final int RECONNECT_DELAY_MS = 3000;
+    /** Connexion déjà enregistrée, puis fermée (par exemple après un ACK en retard) : le serveur répond, on revient vite. */
+    private static final int RECONNECT_AFTER_REGISTERED_MS = 1000;
     private static final int OUTAGE_POLL_MS = 500;
 
     private final Config config;
@@ -53,9 +58,11 @@ public class TcpReaderThread implements Runnable {
                 continue;
             }
             runOneConnection();
+            boolean wasRegistered = state.getSession() != null;
             state.setSession(null);
             link.close();
-            if (!state.pause(RECONNECT_DELAY_MS)) return;
+            long delay = wasRegistered ? RECONNECT_AFTER_REGISTERED_MS : RECONNECT_DELAY_MS;
+            if (!state.pause(delay)) return;
         }
     }
 
