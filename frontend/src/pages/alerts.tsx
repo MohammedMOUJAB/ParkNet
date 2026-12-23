@@ -1,43 +1,53 @@
 import { useState } from 'react';
-import type { Alert } from '../api';
-import { alertDetail, fmtDate, timeValue, tone, typeLabels } from '../ui';
+import type { Alert, ParkingInfo } from '../api';
+import { alertDetail, fmtShort, levelOf, shortName, timeValue, typeLabels } from '../ui';
 
-export function Alerts({ alerts }: { alerts?: Alert[] }) {
-  const [onlyActive, setOnlyActive] = useState(false);
+const ENDED_MAX = 20;
+const keyOf = (a: Alert, i: number) => `${a.time}|${a.type}|${a.parkingId}|${i}`;
 
-  const rows = [...(alerts ?? [])]
-    .filter(a => !onlyActive || a.active)
-    .sort((a, b) => Number(b.active) - Number(a.active) || timeValue(b.time) - timeValue(a.time));
-  const activeCount = (alerts ?? []).filter(a => a.active).length;
+/** Les alertes en cours sur le panneau, celles qui sont terminées en dessous. */
+export function Alerts({ alerts, parkings }: { alerts?: Alert[]; parkings: ParkingInfo[] }) {
+  const [all, setAll] = useState(false);
+  if (alerts === undefined) return <p className="notice">Chargement des alertes…</p>;
+
+  const sorted = [...alerts].sort((a, b) => timeValue(b.time) - timeValue(a.time));
+  const active = sorted.filter(a => a.active);
+  const ended = sorted.filter(a => !a.active);
+  const shown = all ? ended : ended.slice(0, ENDED_MAX);
+  const parkingOf = (a: Alert) => parkings.find(p => p.parkingId === a.parkingId);
+  const nameOf = (a: Alert) => { const p = parkingOf(a); return p ? shortName(p) : a.parkingId; };
 
   return (
     <>
-      <header className="page-head row">
-        <div>
-          <h1>Alertes</h1>
-          <p>Parkings complets, dépassements de seuil, anomalies de capteur et agents inactifs.</p>
-        </div>
-        <label className="check">
-          <input type="checkbox" checked={onlyActive} onChange={e => setOnlyActive(e.target.checked)} />
-          Alertes actives seulement ({activeCount})
-        </label>
-      </header>
-      {alerts === undefined && <div className="empty">Chargement…</div>}
-      {alerts && rows.length === 0 && <div className="empty">{onlyActive ? 'Aucune alerte active.' : 'Aucune alerte pour le moment.'}</div>}
-      <div className="notifs">
-        {rows.map(a => (
-          <div key={`${a.time}|${a.type}|${a.parkingId}`} className={'notif ' + (a.active ? tone(a.type) : 'ended')}>
-            <div>
-              <strong>{typeLabels[a.type] ?? a.type}</strong>
-              {alertDetail(a.type, a.message) && <span>{a.message}</span>}
-            </div>
-            <div className="notif-side">
-              <span className={'badge ' + (a.active ? tone(a.type) : 'off')}>{a.active ? 'Active' : 'Terminée'}</span>
-              <small>{a.parkingId || '-'} · {fmtDate(a.time)}</small>
-            </div>
+      <section className="board">
+        <h2><span>Alertes en cours</span><span>{active.length}</span></h2>
+        {active.map((a, i) => {
+          const p = parkingOf(a);
+          return (
+            <a key={keyOf(a, i)} className={'row ' + (p ? levelOf(p.status) : '')} href={'#/parking/' + encodeURIComponent(a.parkingId)}>
+              <i>!</i>
+              <span>{p?.city ?? a.parkingId}<small>{[nameOf(a), alertDetail(a.type, a.message), 'depuis ' + fmtShort(a.time)].filter(Boolean).join(' · ')}</small></span>
+              <b className="text">{typeLabels[a.type] ?? a.type}</b>
+            </a>
+          );
+        })}
+        {active.length === 0 && <p className="row-empty">Aucune alerte. Tous les parkings fonctionnent.</p>}
+      </section>
+      {ended.length > 0 && (
+        <section>
+          <div className="title"><h1>Alertes terminées</h1></div>
+          <div className="sheet">
+            {shown.map((a, i) => (
+              <div key={keyOf(a, i)} className="line event">
+                <strong>{fmtShort(a.time)}</strong>
+                <span>{typeLabels[a.type] ?? a.type}</span>
+                <span>{[nameOf(a), alertDetail(a.type, a.message)].filter(Boolean).join(' · ')}</span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+          {shown.length < ended.length && <button className="btn plain" onClick={() => setAll(true)}>Tout afficher ({ended.length})</button>}
+        </section>
+      )}
     </>
   );
 }

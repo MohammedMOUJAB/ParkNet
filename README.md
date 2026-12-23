@@ -171,7 +171,7 @@ Portées : `agent`, `server`, `rmi`, `api`, `web`, `common`, `config`. Exemple :
 Aucun port, délai ou seuil n'est écrit dans le code : tout vient des fichiers `.properties` via `Config`.
 Spécification complète (champs, routes, interface RMI) : `docs/DOCUMENT_CADRAGE.md`, §4.
 
-Codes HTTP que `RestController` déduit de `ServiceException.status` : `400` requête invalide, `401` non connecté, `403` rôle insuffisant, `404` introuvable, `405` méthode non autorisée, `409` conflit (place déjà prise), `413` corps trop gros, `503` agent injoignable ou sans réponse.
+Codes HTTP que `RestController` déduit de `ServiceException.status` : `400` requête invalide, `401` non connecté, `403` rôle insuffisant, `404` introuvable, `405` méthode non autorisée, `409` conflit (place déjà prise, véhicule ayant déjà une réservation en cours), `413` corps trop gros, `503` agent injoignable ou sans réponse.
 L'ACK d'un ordre `SET_PLACE` est attendu **3 s** (valeur du `TcpServer`).
 
 ---
@@ -237,7 +237,7 @@ Ce que les autres lots peuvent compter dessus :
 | `CentralServer` | `server` | `main(String[] args)`, avec `args[0]` = `server.properties`. Démarre UDP, TCP, watchdog, RMI et `RestController`. Aucun serveur WebSocket : le front fait du polling toutes les 2 s |
 | `AuthService` | `service` | `AuthService(Config, SettingsService)`, `login(username, password)` renvoie le token, `logout(token)`, `requireUser(token)` (401), `requireAdmin(token)` (403), `createUser(username, password, role)`, `deleteUser(username)`, `setUserRole(username, role)`, `listUsers()` |
 | `ParkingService` | `service` | `listParkings()`, `searchParkings(query, city, onlyAvailable)`, `getParking(parkingId)`, `getGlobalOccupancyRate()`, `getGlobalThreshold()`, `setGlobalThreshold(value, adminUsername)` |
-| `ReservationService` | `service` | `reserve(parkingId, place, username, plate)`, `cancel(reservationId, username, isAdmin)`, `checkIn(...)`, `release(...)`, `listReservations(username, isAdmin)`. Mêmes noms en REST et en RMI. Statuts : `ReservationStatus` (§3) |
+| `ReservationService` | `service` | `reserve(parkingId, place, username, plate)`, `cancel(reservationId, username, isAdmin)`, `checkIn(...)`, `release(...)`, `listReservations(username, isAdmin)`. Mêmes noms en REST et en RMI. Une seule réservation en cours par véhicule, tous parkings confondus (`409` sinon). Statuts : `ReservationStatus` (§3) |
 | `HistoryService` | `service` | `addEntry(HistoryType type, parkingId, username, message)`, `listEntries(HistoryType typeOrNull, parkingIdOrNull, limit)`, `exportCsv()` renvoie le texte CSV |
 | `NotificationService` | `service` | `publishAlert(HistoryType type, parkingId, message)`, `listAlerts()` renvoie `List<Alert>` (champ `active` compris) |
 | `AgentGateway` | `service` | Interface implémentée par `TcpServer` : `sendPlaceOrder(parkingId, action, place)` (attend l'ACK, 3 s max), `sendControl(parkingId, action, seconds)` |

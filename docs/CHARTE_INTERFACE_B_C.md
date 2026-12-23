@@ -85,7 +85,7 @@ Ces valeurs s'écrivent exactement ainsi dans le serveur, l'API REST, le front, 
 | 403 | rôle insuffisant |
 | 404 | parking, réservation ou utilisateur inconnu |
 | 405 | méthode HTTP non autorisée (RestController seul) |
-| 409 | conflit : place déjà prise, réservation déjà terminée |
+| 409 | conflit : place déjà prise, véhicule ayant déjà une réservation en cours, réservation déjà terminée |
 | 413 | corps de requête trop gros (RestController seul) |
 | 503 | agent déconnecté ou qui ne répond pas dans les 3 s |
 
@@ -141,7 +141,7 @@ curl.exe -s http://localhost:8080/api/alerts -H "Authorization: Bearer <jeton>"
 - les clés de `ParkingInfo` sont celles du §3, et `status` vaut l'une des 4 valeurs de `ParkingStatus` ;
 - le `status` de la réservation vaut `ACTIVE` ;
 - aucun champ texte n'est `null` ;
-- une seconde réservation de la même place renvoie **409** avec `{ "error": "..." }`.
+- une seconde réservation de la même place, ou de la même immatriculation dans n'importe quel parking, renvoie **409** avec `{ "error": "..." }`.
 
 ---
 

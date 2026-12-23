@@ -180,7 +180,7 @@ Toutes les méthodes déclarent `throws RemoteException, ServiceException`. Tous
 
 ### 4.8 API REST (proposition, à valider par B et C)
 
-Format : JSON, en-tête `Authorization: Bearer <token>`, codes HTTP standard (200, 201, 400, 401, 403, 404, 405, **409** pour une place déjà prise, 413, 503 si l'agent est injoignable).
+Format : JSON, en-tête `Authorization: Bearer <token>`, codes HTTP standard (200, 201, 400, 401, 403, 404, 405, **409** pour une place déjà prise ou un véhicule qui a déjà une réservation en cours, 413, 503 si l'agent est injoignable).
 
 | Méthode | Route | Rôle requis | Corps / paramètres |
 |---|---|---|---|
