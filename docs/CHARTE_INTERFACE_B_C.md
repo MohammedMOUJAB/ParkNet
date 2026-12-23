@@ -113,7 +113,7 @@ Les enums de §2 et les formes de §3 appartiennent à la zone partagée. Person
 
 ## 6. Checklist à cocher dans chaque PR de B ou de C
 
-- [ ] `scripts/1-compiler` passe sur ma branche, **sans erreur** (le backend entier, pas seulement mon dossier).
+- [ ] `1-compiler` passe sur ma branche, **sans erreur** (le backend entier, pas seulement mon dossier).
 - [ ] Si le front a changé : `npm run build` passe dans `frontend/`.
 - [ ] Aucune valeur de §2 n'est écrite en dur : elle vient d'un enum.
 - [ ] Aucun fichier de `server/model/` modifié sans l'accord des deux lots.
@@ -121,13 +121,13 @@ Les enums de §2 et les formes de §3 appartiennent à la zone partagée. Person
 - [ ] J'ai lancé le test de fumée du §7 qui concerne ma PR et noté le résultat dans la description.
 - [ ] Le relecteur est d'un **autre** lot et a lancé le code.
 
-**Règle de merge : `main` compile toujours.** Une PR dont la compilation échoue n'est pas mergée, même si elle ne touche qu'un petit fichier. Aujourd'hui `main` ne compile pas (voir README §5.7) : tant que ce n'est pas corrigé, c'est la priorité de B et C.
+**Règle de merge : `main` compile toujours.** Une PR dont la compilation échoue n'est pas mergée, même si elle ne touche qu'un petit fichier.
 
 ---
 
 ## 7. Test de fumée (5 minutes, à lancer avant de demander la relecture)
 
-Serveur lancé avec `scripts/2-serveur`, un agent lancé avec `scripts/3-agents`. Remplacer `<jeton>` par la valeur de `token` renvoyée par le login.
+Serveur lancé avec `2-serveur`, un agent lancé avec `3-agents`. Remplacer `<jeton>` par la valeur de `token` renvoyée par le login.
 
 ```powershell
 curl.exe -s -X POST http://localhost:8080/api/login -H "Content-Type: application/json" -d "{\"username\":\"<user>\",\"password\":\"<mot-de-passe>\"}"

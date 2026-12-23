@@ -2,7 +2,7 @@ package ma.parknet.server.model;
 
 import java.io.Serializable;
 
-/** Une réservation. Les transitions d'état sont faites sous le verrou de l'objet (voir ReservationService). */
+/** Une réservation. Les transitions d'état sont faites sous le verrou de ReservationService. */
 public class Reservation implements Serializable {
     private static final long serialVersionUID = 1L;
 

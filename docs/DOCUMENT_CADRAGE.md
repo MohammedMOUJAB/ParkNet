@@ -81,7 +81,7 @@ parknet/
 │   │   └─ api/                   RestController                               (Lot B/C, voir §5)
 │   └─ client/                    RmiTestClient + TestConcurrenceReservations
 ├─ frontend/                      Interface web (Lot C)
-├─ scripts/                       1-compiler, 2-serveur, 3-agents, 4-client-rmi (.bat et .sh)
+├─ 1-compiler, 2-serveur, 3-agents, 4-client-rmi   Scripts de lancement, à la racine (.bat et .sh)
 └─ .gitignore                     out/, node_modules/, data/*.csv, .idea/, *.class, *.log
 ```
 
@@ -229,7 +229,7 @@ Chacun écrit sa partie du rapport (A : agent et threads, B : serveur, synchroni
 1. **Toute donnée partagée entre threads est protégée.** Soit une classe dont les méthodes sont `synchronized` (comme `ParkingLot`), soit un `ReentrantLock`, soit une collection concurrente (`ConcurrentHashMap`, `BlockingQueue`).
 2. **Drapeaux d'arrêt ou d'état** lus par un autre thread : `volatile`.
 3. **Jamais de `synchronized` ou de verrou tenu pendant une opération réseau** (envoi TCP, attente d'`ACK`, appel RMI). Un agent lent bloquerait tout le serveur.
-4. **Un verrou par parking**, pas un verrou global. Deux parkings différents ne se bloquent pas.
+4. **Un verrou par parking** pour l'état des places. Exception **[À VALIDER]** : un seul verrou pour les listes de `ReservationService` (voir README §6).
 5. `lock()` est toujours suivi de `try { ... } finally { unlock(); }`.
 6. `wait()` est toujours dans un `while`, jamais dans un `if`.
 7. **Un thread = un nom** (`new Thread(runnable, "udp-sender")`) pour lire les logs.
@@ -265,7 +265,7 @@ Chacun écrit sa partie du rapport (A : agent et threads, B : serveur, synchroni
 | 3 | Seuil / parking complet | Abaisser le seuil ou `remplir` : alerte à l'écran + ligne d'historique | A + B + C |
 | 4 | Agent inactif | `panne 30` sur un agent : `INACTIF` après `agent.timeout.seconds`, retour `EN_LIGNE` à la reconnexion | A + B |
 
-Les scripts de lancement (`scripts/`) permettent de rejouer chaque scénario en une commande. Les captures vont dans `docs/rapport/captures/`.
+Les scripts de lancement (à la racine) permettent de rejouer chaque scénario en une commande. Les captures vont dans `docs/rapport/captures/`.
 
 ---
 
