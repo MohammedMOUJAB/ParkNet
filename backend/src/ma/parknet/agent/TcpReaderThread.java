@@ -58,10 +58,9 @@ public class TcpReaderThread implements Runnable {
                 continue;
             }
             runOneConnection();
-            boolean wasRegistered = state.getSession() != null;
+            long delay = reconnectDelayMs();   // à lire avant d'effacer la session
             state.setSession(null);
             link.close();
-            long delay = wasRegistered ? RECONNECT_AFTER_REGISTERED_MS : RECONNECT_DELAY_MS;
             if (!state.pause(delay)) return;
         }
     }
@@ -81,8 +80,14 @@ public class TcpReaderThread implements Runnable {
             }
             Log.info("Connexion TCP fermée par le serveur");
         } catch (IOException | RuntimeException e) {
-            if (!state.isInOutage()) Log.info("Connexion TCP interrompue (" + e.getMessage() + "), nouvel essai dans 3 s");
+            if (!state.isInOutage()) Log.info("Connexion TCP interrompue (" + e.getMessage() + "), nouvel essai dans "
+                    + reconnectDelayMs() / 1000 + " s");
         }
+    }
+
+    /** Une session en cours veut dire que l'agent était enregistré : le serveur répond, on revient vite. */
+    private int reconnectDelayMs() {
+        return state.getSession() != null ? RECONNECT_AFTER_REGISTERED_MS : RECONNECT_DELAY_MS;
     }
 
     private Map<String, Object> buildRegister() {

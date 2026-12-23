@@ -14,8 +14,8 @@ parknet/
 ├─ .gitignore
 ├─ docs/
 │   ├─ DOCUMENT_CADRAGE.md        Architecture et contrats
-│   ├─ decisions.md               Journal des décisions
-│   └─ rapport/                   Rapport UML et captures des tests
+│   ├─ decisions.md               Journal des décisions (à créer)
+│   └─ rapport/                   Rapport UML et captures des tests (à créer)
 ├─ config/
 │   ├─ server.properties
 │   └─ agents/parking01..04.properties
@@ -34,7 +34,7 @@ parknet/
 │   │   └─ api/                   RestController                               [LOT C]
 │   └─ client/                    RmiTestClient, TestConcurrenceReservations   [LOT B]
 ├─ frontend/                      Interface web                                [LOT C]
-└─ scripts/                       1-compiler, 2-serveur, 3-agents, 4-client-rmi (.bat et .sh)
+└─ 1-compiler, 2-serveur, 3-agents, 4-client-rmi   Scripts de lancement, à la racine (.bat et .sh)
 ```
 
 **Propriétaire exclusif** : seul le responsable du lot modifie son dossier. Pour demander un changement chez un autre, ouvrez une issue ou commentez sa PR.
@@ -235,7 +235,7 @@ Ce que les autres lots peuvent compter dessus :
 | Classe | Package | Méthodes publiques |
 |---|---|---|
 | `CentralServer` | `server` | `main(String[] args)`, avec `args[0]` = `server.properties`. Démarre UDP, TCP, watchdog, RMI et `RestController`. Aucun serveur WebSocket : le front fait du polling toutes les 2 s |
-| `AuthService` | `service` | `AuthService(Config)`, `login(username, password)` renvoie le token, `logout(token)`, `requireUser(token)` (401), `requireAdmin(token)` (403), `createUser(username, password, role)`, `deleteUser(username)`, `setUserRole(username, role)`, `listUsers()` |
+| `AuthService` | `service` | `AuthService(Config, SettingsService)`, `login(username, password)` renvoie le token, `logout(token)`, `requireUser(token)` (401), `requireAdmin(token)` (403), `createUser(username, password, role)`, `deleteUser(username)`, `setUserRole(username, role)`, `listUsers()` |
 | `ParkingService` | `service` | `listParkings()`, `searchParkings(query, city, onlyAvailable)`, `getParking(parkingId)`, `getGlobalOccupancyRate()`, `getGlobalThreshold()`, `setGlobalThreshold(value, adminUsername)` |
 | `ReservationService` | `service` | `reserve(parkingId, place, username, plate)`, `cancel(reservationId, username, isAdmin)`, `checkIn(...)`, `release(...)`, `listReservations(username, isAdmin)`. Mêmes noms en REST et en RMI. Statuts : `ReservationStatus` (§3) |
 | `HistoryService` | `service` | `addEntry(HistoryType type, parkingId, username, message)`, `listEntries(HistoryType typeOrNull, parkingIdOrNull, limit)`, `exportCsv()` renvoie le texte CSV |
@@ -251,28 +251,16 @@ Internes au Lot B, que personne d'autre n'appelle : `UdpServer`, `TcpServer`, `A
 
 | Composant | Contenu |
 |---|---|
-| `RestController` | `RestController(Config, AuthService, ParkingService, ReservationService, HistoryService, NotificationService, AgentGateway)`, `start()`, `stop()`. Le 7e paramètre sert à la seule route `POST /api/parkings/{id}/control`. Le Lot B l'appelle dans `CentralServer`. Aucune règle métier dedans : il traduit HTTP vers un appel de service, et `ServiceException.status` vers le code HTTP |
+| `RestController` | `RestController(Config, AuthService, ParkingService, ReservationService, HistoryService, NotificationService, AgentGateway, SettingsService)`, `start()`, `stop()`. Le 7e paramètre sert à la seule route `POST /api/parkings/{id}/control`. Le Lot B l'appelle dans `CentralServer`. Aucune règle métier dedans : il traduit HTTP vers un appel de service, et `ServiceException.status` vers le code HTTP |
 | Pages du front | `login`, `dashboard`, `parking-detail`, `reservations`, `alerts`, `admin` (un fichier par page dans `frontend/src/pages/`, noms en minuscules avec tirets). Deux fichiers qui ne diffèrent que par la casse sont interdits : Windows n'en garde qu'un et `git pull` échoue |
 | Fichier d'appels API | `frontend/src/api.ts` : **tous** les appels au serveur y passent. Une fonction par route du §4.8, nommée comme la méthode de service (`listParkings`, `reserve`, `cancel`…) |
 
-### 5.7 Écarts constatés entre les lots (état de `main` au 20/12)
+### 5.7 Écarts entre les lots (revus le 23/12)
 
-Le contrat de ce README et la charte `docs/CHARTE_INTERFACE_B_C.md` sont la référence. Les écarts 1 à 8 empêchent aujourd'hui `main` de compiler (48 erreurs, aucune dans `agent/` ni `common/`). Chaque ligne a un seul responsable.
+Les 12 écarts relevés le 20/12 sont corrigés : `main` compile. L'agent a été testé avec le vrai serveur : 4 agents en parallèle, réservation, panne, reconnexion.
 
-| # | Écart | Resp. | Correction |
-|---|---|---|---|
-| 1 | `Role`, `ParkingStatus`, `ReservationStatus`, `HistoryType` et `Alert` n'existent pas dans `server/model/`, alors que `AuthService` et `RestController` les importent. `Role` est un enum imbriqué dans `User` | B | Créer les 5 fichiers (§5.3), retirer `User.Role` |
-| 2 | `ParkingInfo` du serveur : `id`, `total`, `available`, `occupied`, `reserved`, `online`, `alerting`. Contrat, `RestController` et `api.ts` : `parkingId`, `totalPlaces`, `availablePlaces`, `occupiedPlaces`, `reservedPlaces`, `status` | B | Aligner le record sur le §5.3, puis vérifier `ParkNetRemoteImpl` et `RmiTestClient` |
-| 3 | `Reservation.Status` : `PENDING`, `ACTIVE`, `IN_USE`, `COMPLETED`, `CANCELLED`, `EXPIRED`. Contrat : §3. Le front se contredit : `api.ts` attend `ANNULEE` et `LIBEREE`, `reservations.tsx` attend les noms anglais | B puis C | B renomme. C aligne `reservations.tsx` et `api.ts` (`UTILISEE`, `EXPIREE`). **[À VALIDER]** : `UTILISEE` et `EXPIREE` sont deux valeurs ajoutées au contrat initial |
-| 4 | Types d'historique écrits par le serveur : `CANCELLATION`, `CHECK_IN`, `RELEASE`, `EXPIRATION` en anglais. `SPACE_AVAILABLE` classé en `ALERTE_SEUIL_LEVEE`, les événements inconnus en `CONNEXION`, le changement de seuil en `ALERTE_SEUIL` | B | Utiliser la liste et la correspondance du §3 |
-| 5 | `HistoryService` manipule le type en `String`, `RestController` lui passe un `HistoryType` | B | `addEntry(HistoryType, …)` et `listEntries(HistoryType, …)` |
-| 6 | `NotificationService.listAlerts()` renvoie `List<Map>` sans `active`. `RestController` et le front attendent `List<Alert>` avec `active` | B | Renvoyer `List<Alert>` selon la règle du §3 |
-| 7 | `CentralServer` appelle l'ancien `RestController` (9 arguments) et `new AuthService(Path)`. Constructeurs actuels : `RestController(Config, …, AgentGateway)` et `AuthService(Config)` | B | Mettre à jour `CentralServer` |
-| 8 | `WebSocketServer` appelle `auth.require(...)`, qui n'existe plus, et `CentralServer` le démarre. Le front fait du polling (`hooks.ts`) | B | Supprimer `WebSocketServer`, `ws.port`, `NotificationService.subscribe` et `stateChanged`. Décision à confirmer en réunion |
-| 9 | Routes ajoutées dans `RestController` et absentes du cadrage : `POST /api/register`, `POST /api/logout`, `PUT /api/users/{username}`, `GET /api/export/stats-occupation.csv` | C | Ajoutées au cadrage §4.8 dans cette PR |
-| 10 | Délai d'ACK : 3 s dans `TcpServer`, 5 s dans le cadrage | tous | Cadrage corrigé à 3 s dans cette PR |
-| 11 | `frontend/src/pages/` : `Admin.tsx` et `admin.tsx`, `Dashboard.tsx` et `dashboard.tsx`, `Login.tsx` et `login.tsx`, `Reservations.tsx` et `reservations.tsx`. `App.tsx` n'importe que les minuscules. Sous Windows, `git pull` échoue | C | `git rm` des 4 fichiers en majuscules. Décider du sort de `History.tsx`, `Notifications.tsx`, `Stats.tsx` et `ParkingDetail.tsx`, que `App.tsx` n'importe pas |
-| 12 | Agent et serveur | A | Aucun écart relevé : mêmes messages et mêmes champs dans `TcpServer`, `UdpServer`, `Parking.update` et l'agent. Pas encore testé avec le vrai serveur, puisque `main` ne compile pas |
+- `WebSocketServer` est supprimé. Le front interroge le serveur toutes les 2 s.
+- Un événement d'agent inconnu est encore rangé en `CONNEXION` dans l'historique. Cela n'arrive pas avec nos agents, qui n'envoient que les 5 événements du contrat.
 
 ---
 ## 6. Règles de concurrence (obligatoires)
@@ -280,7 +268,7 @@ Le contrat de ce README et la charte `docs/CHARTE_INTERFACE_B_C.md` sont la réf
 1. Toute donnée partagée entre threads est protégée : méthodes `synchronized`, `ReentrantLock` ou collection concurrente.
 2. Un drapeau lu par un autre thread est `volatile`.
 3. **Jamais de verrou tenu pendant une opération réseau** (envoi TCP, attente d'ACK, appel RMI).
-4. **Un verrou par parking**, pas de verrou global.
+4. **Un verrou par parking** pour l'état des places (`Parking`, `ParkingLot`). Exception **[À VALIDER]** : `ReservationService` a un seul verrou pour ses listes, car il ne protège que des accès mémoire très courts.
 5. `lock()` est toujours suivi de `try { ... } finally { unlock(); }`.
 6. `wait()` est toujours dans un `while`.
 7. Chaque thread a un nom.
@@ -301,11 +289,13 @@ Le contrat de ce README et la charte `docs/CHARTE_INTERFACE_B_C.md` sont la réf
 
 ## 8. Lancement (provisoire)
 
+Prérequis : JDK 17 ou plus. Depuis la racine du projet, sous Windows (`.sh` sous Linux ou macOS) :
+
 ```bash
-scripts/1-compiler      # compile le backend dans out/
-scripts/2-serveur       # démarre le serveur central
-scripts/3-agents        # démarre les agents (parking01..04)
-scripts/4-client-rmi    # démarre le client RMI de test
+1-compiler.bat      # compile le backend dans out/
+2-serveur.bat       # démarre le serveur central
+3-agents.bat        # démarre les 4 agents (parking01..04), une fenêtre par agent
+4-client-rmi.bat    # démarre le client RMI de test
 ```
 Ouvrir ensuite `http://localhost:8080`.
 Commandes de la console d'un agent : `status`, `panne [secondes]`, `anomalie`, `remplir`, `vider`, `auto`, `quitter`.
