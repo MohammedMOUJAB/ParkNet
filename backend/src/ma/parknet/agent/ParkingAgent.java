@@ -90,7 +90,7 @@ public class ParkingAgent {
         t.start();
     }
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) {
         if (args.length != 1) {
             System.out.println("Usage : java -cp out ma.parknet.agent.ParkingAgent config/agents/parking01.properties");
             return;
@@ -98,6 +98,9 @@ public class ParkingAgent {
         ParkingAgent agent;
         try {
             agent = new ParkingAgent(new Config(args[0]));
+        } catch (IOException e) {
+            Log.info("Fichier de configuration introuvable ou illisible : " + args[0]);
+            return;
         } catch (IllegalArgumentException e) {
             Log.info("Configuration invalide : " + e.getMessage());
             return;
