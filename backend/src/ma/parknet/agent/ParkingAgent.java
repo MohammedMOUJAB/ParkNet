@@ -9,8 +9,9 @@ import ma.parknet.common.Log;
 /**
  * Point d'entrée de l'agent : lit la configuration, crée l'état partagé et lance les threads.
  *
- * Threads : simulation, udp-sender, tcp-reader, tcp-writer (daemon), et main (console).
- * Données partagées : ParkingLot (synchronized), AgentState (volatile), EventOutbox et TcpLink (moniteurs).
+ * Threads : simulation, udp-sender, tcp-reader, tcp-writer (daemon, réunis dans un ThreadGroup), et main (console).
+ * Données partagées : ParkingLot (synchronized), AgentState (volatile), EventOutbox (ReentrantLock + Condition),
+ * TcpLink (moniteur, wait/notifyAll).
  *
  * Usage : java -cp out ma.parknet.agent.ParkingAgent config/agents/parking01.properties
  */
@@ -27,12 +28,14 @@ public class ParkingAgent {
     private final AgentCommands commands;
     private final Config config;
     private final List<Thread> threads = new ArrayList<>();
+    private final ThreadGroup group;   // les 4 threads de cet agent, manipulés comme une seule unité
 
     public ParkingAgent(Config config) {
         this.config = config;
         this.parkingId = config.str("parking.id", "PARKING_01");
         int places = config.integer("parking.places", 100);
         validate(parkingId, places);
+        this.group = new ThreadGroup("agent-" + parkingId);
         this.lot = new ParkingLot(places);
         this.state = new AgentState(config.decimal("sim.target", 0.6));
         this.commands = new AgentCommands(state, link, outbox);
@@ -51,17 +54,27 @@ public class ParkingAgent {
     }
 
     public void start() {
-        spawn("simulation", new SimulationThread(config, lot, state, outbox));
-        spawn("udp-sender", new UdpSenderThread(config, parkingId, lot, state));
-        spawn("tcp-reader", new TcpReaderThread(config, parkingId, lot, state, outbox, link, commands));
-        spawn("tcp-writer", new TcpWriterThread(state, outbox, link));
+        // La simulation passe après les threads réseau : la priorité n'est qu'une indication pour l'ordonnanceur
+        spawn("simulation", new SimulationThread(config, lot, state, outbox), Thread.NORM_PRIORITY - 1);
+        spawn("udp-sender", new UdpSenderThread(config, parkingId, lot, state), Thread.NORM_PRIORITY);
+        spawn("tcp-reader", new TcpReaderThread(config, parkingId, lot, state, outbox, link, commands), Thread.NORM_PRIORITY);
+        spawn("tcp-writer", new TcpWriterThread(state, outbox, link), Thread.NORM_PRIORITY);
     }
 
-    /** Arrêt propre : le drapeau volatile arrête les boucles, interrupt() réveille les threads endormis ou en attente. */
+    /**
+     * Arrêt propre : le drapeau volatile arrête les boucles, interrupt() réveille les threads endormis
+     * ou en attente, puis join() attend qu'ils soient réellement terminés.
+     */
     public void stop() {
         state.stop();
         link.close();
-        for (Thread t : threads) t.interrupt();
+        group.interrupt();   // interrompt tous les threads du groupe
+        try {
+            // 2 s au plus par thread : la sortie de l'agent n'est jamais bloquée
+            for (Thread t : threads) t.join(2000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     public void runConsole() {
@@ -69,9 +82,10 @@ public class ParkingAgent {
         stop();
     }
 
-    private void spawn(String name, Runnable task) {
-        Thread t = new Thread(task, name);
+    private void spawn(String name, Runnable task, int priority) {
+        Thread t = new Thread(group, task, name);
         t.setDaemon(true);
+        t.setPriority(priority);
         threads.add(t);
         t.start();
     }
