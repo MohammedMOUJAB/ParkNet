@@ -13,6 +13,8 @@ public class SimulationThread implements Runnable {
     private static final double ENTRY_PROBABILITY_MIN = 0.05;
     private static final double ENTRY_PROBABILITY_MAX = 0.95;
     private static final double GAP_FOR_BURST = 0.15;
+    /** À partir de cette cible, on veut un parking complet (commande FILL). */
+    private static final double FULL_TARGET = 1.0;
     private static final int BURST_DIVISOR = 15;
 
     private final ParkingLot lot;
@@ -42,11 +44,16 @@ public class SimulationThread implements Runnable {
         }
     }
 
-    /** Plus l'occupation s'écarte de la cible, plus l'entrée (ou la sortie) est probable et plus les mouvements sont nombreux. */
+    /**
+     * Plus l'occupation s'écarte de la cible, plus l'entrée (ou la sortie) est probable et plus les mouvements sont nombreux.
+     * Cible « complet » : aucune sortie, sinon le parking se libère puis se remplit sans cesse et l'alerte se répète.
+     */
     private void simulateMovements() {
         double occupancy = 1 - lot.count(Protocol.STATE_FREE) / (double) lot.total();
-        double gap = state.getTarget() - occupancy;
-        double entryProbability = Math.max(ENTRY_PROBABILITY_MIN, Math.min(ENTRY_PROBABILITY_MAX, 0.5 + gap * 3));
+        double target = state.getTarget();
+        double gap = target - occupancy;
+        double entryProbability = target >= FULL_TARGET ? 1.0
+                : Math.max(ENTRY_PROBABILITY_MIN, Math.min(ENTRY_PROBABILITY_MAX, 0.5 + gap * 3));
         int moves = Math.abs(gap) > GAP_FOR_BURST ? Math.max(2, lot.total() / BURST_DIVISOR) : 1;
         for (int m = 0; m < moves; m++) {
             if (random.nextDouble() < entryProbability) {
