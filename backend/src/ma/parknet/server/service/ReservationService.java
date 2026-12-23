@@ -2,31 +2,40 @@ package ma.parknet.server.service;
 
 import ma.parknet.common.Protocol;
 import java.util.*;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 import ma.parknet.server.model.*;
 
 /**
  * Gestion des réservations concurrentes.
  * Protection contre la double réservation en deux étapes :
- *   1. Côté serveur : synchronized sur locks pour vérifier et verrouiller la place atomiquement.
- *      Si N threads visent la même place au même instant, un seul obtient le verrou.
+ *   1. Côté serveur : un ReentrantLock rend atomique « la place est-elle libre ? puis je la prends ».
+ *      Si N threads visent la même place au même instant, un seul réussit.
  *   2. Côté agent : le gagnant envoie RESERVE en TCP et attend un ACK. L'agent vérifie,
  *      dans une méthode synchronized, que le capteur voit toujours la place libre.
+ *
+ * Le verrou ne protège que la mémoire : aucun envoi réseau n'est fait en le tenant (règle README §6.3).
+ * Toute opération qui attend l'agent suit trois temps : marquer sous verrou, envoyer hors verrou,
+ * valider sous verrou.
  * Appelée par les threads RMI, REST et watchdog.
  */
 public class ReservationService {
 
-    // Clé "parkingId#place" → réservation en cours — protégée par synchronized(locks)
-    private final Map<String, Reservation> locks = new HashMap<>();
+    // Un seul verrou pour les quatre collections ci-dessous
+    private final Lock lock = new ReentrantLock();
 
-    // id → réservation — protégée par synchronized(all)
+    // Clé "parkingId#place" → réservation qui occupe la place
+    private final Map<String, Reservation> byPlace = new HashMap<>();
+
+    // id → réservation
     private final Map<String, Reservation> all = new HashMap<>();
 
-    // Réservation terminée → instant de fin (ms), pour la purge — protégée par synchronized(all)
+    // Réservation terminée → instant de fin (ms), pour la purge
     private final Map<Reservation, Long> endedAt = new HashMap<>();
 
-    // Réservations dont le check-in attend l'ACK de l'agent — protégé par synchronized(checkingIn).
-    // N'est lu et modifié que sous synchronized(r) : ordre des verrous toujours r puis checkingIn.
-    private final Set<Reservation> checkingIn = new HashSet<>();
+    // Réservations dont un ordre (CHECK_IN ou FREE) attend l'ACK de l'agent.
+    // Tant qu'une réservation y figure, aucune autre opération ne peut la modifier.
+    private final Set<Reservation> pending = new HashSet<>();
 
     private final ParkingService parkings;
     private final AgentGateway agents;
@@ -63,63 +72,62 @@ public class ReservationService {
         String k = key(parkingId, place);
 
         // Verrouillage atomique côté serveur — un seul thread peut réserver la même place
-        synchronized (locks) {
-            if (locks.containsKey(k)) throw new ServiceException(409, "Cette place est déjà réservée");
-            locks.put(k, r);
-        }
-
+        lock.lock();
         try {
-            // Confirmation côté agent — vérifie que la place est physiquement libre
-            agents.sendPlaceOrder(parkingId, Protocol.ACTION_RESERVE, place);
-        } catch (ServiceException e) {
-            synchronized (locks) { locks.remove(k, r); }
-            throw e;
+            if (byPlace.containsKey(k)) throw new ServiceException(409, "Cette place est déjà réservée");
+            byPlace.put(k, r);
+        } finally {
+            lock.unlock();
         }
 
-        r.setStatus(ReservationStatus.ACTIVE);
-        synchronized (all) { all.put(r.id, r); }
+        boolean confirmed = false;
+        try {
+            // Confirmation côté agent (hors verrou) — vérifie que la place est physiquement libre
+            agents.sendPlaceOrder(parkingId, Protocol.ACTION_RESERVE, place);
+            confirmed = true;
+        } finally {
+            lock.lock();
+            try {
+                if (confirmed) {
+                    r.setStatus(ReservationStatus.ACTIVE);
+                    all.put(r.id, r);
+                } else {
+                    byPlace.remove(k, r);   // refus ou panne : la place redevient réservable
+                }
+            } finally {
+                lock.unlock();
+            }
+        }
         addHistory(HistoryType.RESERVATION, r, username, "Réservation " + r.id + " de la place " + place);
         return r;
     }
 
     public Reservation cancel(String id, String username, boolean admin) throws ServiceException {
         Reservation r = find(id, username, admin);
-        synchronized (r) {
-            if (r.getStatus() != ReservationStatus.ACTIVE)
-                throw new ServiceException(409, "Seule une réservation active peut être annulée");
-            if (isCheckingIn(r))
-                throw new ServiceException(409, "L'arrivée sur cette place est en cours d'enregistrement");
-            end(r, ReservationStatus.ANNULEE);
-        }
+        begin(r, ReservationStatus.ACTIVE, "Seule une réservation active peut être annulée");
+        freePlace(r, ReservationStatus.ANNULEE);
         addHistory(HistoryType.ANNULATION, r, username, "Annulation de la réservation " + r.id + " (place " + r.place + ")");
         return r;
     }
 
     public Reservation checkIn(String id, String username, boolean admin) throws ServiceException {
         Reservation r = find(id, username, admin);
-        // 1. Sous verrou : vérifier le statut et marquer le check-in en cours.
-        //    Tant que la marque est posée, cancel() refuse et expireOld() attend :
-        //    personne ne peut libérer la place pendant que l'agent traite CHECK_IN.
-        synchronized (r) {
-            if (r.getStatus() != ReservationStatus.ACTIVE)
-                throw new ServiceException(409, "Cette réservation n'est plus active");
-            if (isCheckingIn(r))
-                throw new ServiceException(409, "L'arrivée sur cette place est déjà en cours d'enregistrement");
-            synchronized (checkingIn) { checkingIn.add(r); }
-        }
-        // 2. Appel réseau HORS du verrou — règle README §6.3
+        // 1. Sous verrou : vérifier le statut et marquer l'opération en cours
+        begin(r, ReservationStatus.ACTIVE, "Cette réservation n'est plus active");
+        boolean confirmed = false;
         try {
+            // 2. Appel réseau HORS du verrou
             agents.sendPlaceOrder(r.parkingId, Protocol.ACTION_CHECK_IN, r.place);
-        } catch (ServiceException e) {
-            synchronized (r) {
-                synchronized (checkingIn) { checkingIn.remove(r); }
+            confirmed = true;
+        } finally {
+            // 3. Sous verrou : valider l'arrivée et retirer la marque
+            lock.lock();
+            try {
+                if (confirmed) r.setStatus(ReservationStatus.UTILISEE);
+                pending.remove(r);
+            } finally {
+                lock.unlock();
             }
-            throw e;
-        }
-        // 3. Sous verrou : valider l'arrivée et retirer la marque
-        synchronized (r) {
-            r.setStatus(ReservationStatus.UTILISEE);
-            synchronized (checkingIn) { checkingIn.remove(r); }
         }
         addHistory(HistoryType.ARRIVEE, r, username, "Arrivée sur la place réservée " + r.place + " (" + r.id + ")");
         return r;
@@ -127,11 +135,8 @@ public class ReservationService {
 
     public Reservation release(String id, String username, boolean admin) throws ServiceException {
         Reservation r = find(id, username, admin);
-        synchronized (r) {
-            if (r.getStatus() != ReservationStatus.UTILISEE)
-                throw new ServiceException(409, "La place doit être occupée pour être libérée");
-            end(r, ReservationStatus.LIBEREE);
-        }
+        begin(r, ReservationStatus.UTILISEE, "La place doit être occupée pour être libérée");
+        freePlace(r, ReservationStatus.LIBEREE);
         addHistory(HistoryType.LIBERATION, r, username, "Libération de la place " + r.place + " (" + r.id + ")");
         return r;
     }
@@ -139,14 +144,22 @@ public class ReservationService {
     /** Appelée par le watchdog : libère les réservations non honorées à temps. */
     public void expireOld() {
         List<Reservation> snapshot;
-        synchronized (all) { snapshot = new ArrayList<>(all.values()); }
+        lock.lock();
+        try {
+            snapshot = new ArrayList<>(all.values());
+        } finally {
+            lock.unlock();
+        }
         long now = System.currentTimeMillis();
         for (Reservation r : snapshot) {
-            synchronized (r) {
+            lock.lock();
+            try {
                 if (r.getStatus() != ReservationStatus.ACTIVE || r.expiresAt > now) continue;
-                if (isCheckingIn(r)) continue;   // arrivée en cours : on revérifiera au prochain tour
-                end(r, ReservationStatus.EXPIREE);
+                if (!pending.add(r)) continue;   // opération en cours : on revérifiera au prochain tour
+            } finally {
+                lock.unlock();
             }
+            freePlace(r, ReservationStatus.EXPIREE);
             addHistory(HistoryType.EXPIRATION, r, r.username, "Réservation " + r.id + " expirée (place " + r.place + ")");
         }
         purgeEnded(now);
@@ -158,7 +171,8 @@ public class ReservationService {
      */
     private void purgeEnded(long now) {
         long keepMs = settings.get(SettingsService.RESERVATION_KEEP_HOURS) * 3_600_000L;
-        synchronized (all) {
+        lock.lock();
+        try {
             Iterator<Map.Entry<Reservation, Long>> it = endedAt.entrySet().iterator();
             while (it.hasNext()) {
                 Map.Entry<Reservation, Long> e = it.next();
@@ -167,28 +181,57 @@ public class ReservationService {
                     it.remove();
                 }
             }
+        } finally {
+            lock.unlock();
         }
     }
 
-    private void end(Reservation r, ReservationStatus finalStatus) {
-        // L'ordre FREE part avant de rendre la clé : un nouveau RESERVE passera forcément après.
+    /** Vérifie le statut attendu et marque la réservation « opération en cours », de façon atomique. */
+    private void begin(Reservation r, ReservationStatus expected, String wrongStatus) throws ServiceException {
+        lock.lock();
         try {
-            agents.sendPlaceOrder(r.parkingId, Protocol.ACTION_FREE, r.place);
-        } catch (ServiceException ignored) {
-            // Agent hors ligne : il se resynchronisera à sa reconnexion.
+            if (r.getStatus() != expected) throw new ServiceException(409, wrongStatus);
+            if (!pending.add(r))
+                throw new ServiceException(409, "Une opération est déjà en cours sur cette réservation");
+        } finally {
+            lock.unlock();
         }
-        r.setStatus(finalStatus);
-        synchronized (locks) { locks.remove(key(r.parkingId, r.place), r); }
-        synchronized (all) { endedAt.put(r, System.currentTimeMillis()); }   // départ du délai de purge
     }
 
-    private boolean isCheckingIn(Reservation r) {
-        synchronized (checkingIn) { return checkingIn.contains(r); }
+    /** Envoie FREE à l'agent sans verrou, puis termine la réservation sous verrou. r doit être dans pending. */
+    private void freePlace(Reservation r, ReservationStatus finalStatus) {
+        boolean sent = false;
+        try {
+            // L'ordre FREE part avant de rendre la clé : un nouveau RESERVE passera forcément après.
+            try {
+                agents.sendPlaceOrder(r.parkingId, Protocol.ACTION_FREE, r.place);
+            } catch (ServiceException ignored) {
+                // Agent hors ligne : il se resynchronisera à sa reconnexion.
+            }
+            sent = true;
+        } finally {
+            lock.lock();
+            try {
+                if (sent) {
+                    r.setStatus(finalStatus);
+                    byPlace.remove(key(r.parkingId, r.place), r);
+                    endedAt.put(r, System.currentTimeMillis());   // départ du délai de purge
+                }
+                pending.remove(r);
+            } finally {
+                lock.unlock();
+            }
+        }
     }
 
     private Reservation find(String id, String username, boolean admin) throws ServiceException {
         Reservation r;
-        synchronized (all) { r = id == null ? null : all.get(id); }
+        lock.lock();
+        try {
+            r = id == null ? null : all.get(id);
+        } finally {
+            lock.unlock();
+        }
         if (r == null || (!admin && !r.username.equals(username)))
             throw new ServiceException(404, "Réservation introuvable");
         return r;
@@ -201,18 +244,24 @@ public class ReservationService {
     /** Réservations actives bloquant une place — utilisées pour la resynchronisation des agents. */
     public List<Reservation> activeFor(String parkingId) {
         List<Reservation> out = new ArrayList<>();
-        synchronized (locks) {
-            for (Reservation r : locks.values())
+        lock.lock();
+        try {
+            for (Reservation r : byPlace.values())
                 if (r.parkingId.equals(parkingId)) out.add(r);
+        } finally {
+            lock.unlock();
         }
         return out;
     }
 
     public List<Reservation> listReservations(String username, boolean admin) {
         List<Reservation> out = new ArrayList<>();
-        synchronized (all) {
+        lock.lock();
+        try {
             for (Reservation r : all.values())
                 if (admin || r.username.equals(username)) out.add(r);
+        } finally {
+            lock.unlock();
         }
         // Les plus récentes d'abord
         Collections.sort(out, new Comparator<Reservation>() {
