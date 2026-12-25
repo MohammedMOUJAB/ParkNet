@@ -2,10 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listAlerts, listParkings, listReservations, loadSession, logout, saveSession, setUnauthorizedHandler } from './api';
 import type { Alert, Session } from './api';
 import { usePolling } from './hooks';
-import { Icon, alertDetail, fmtTime, tone, typeLabels } from './ui';
+import { alertDetail, fmtTime, shortName, typeLabels } from './ui';
 import { Login } from './pages/login';
 import { Dashboard } from './pages/dashboard';
-import { ParkingDetail } from './pages/parking-detail';
 import { Reservations } from './pages/reservations';
 import { Alerts } from './pages/alerts';
 import { Admin } from './pages/admin';
@@ -17,7 +16,11 @@ function useRoute() {
     addEventListener('hashchange', f);
     return () => removeEventListener('hashchange', f);
   }, []);
-  return hash.replace(/^#\/?/, '').split('/');
+  return hash.replace(/^#\/?/, '').split('/').map(decode);
+}
+
+function decode(s: string) {
+  try { return decodeURIComponent(s); } catch { return s; }
 }
 
 const alertKey = (a: Alert) => `${a.time}|${a.type}|${a.parkingId}`;
@@ -36,8 +39,10 @@ export function App() {
 }
 
 function Shell({ session, onLogout }: { session: Session; onLogout: () => void }) {
-  const [page = '', param] = useRoute();
+  const [route = '', param = ''] = useRoute();
+  const page = route === 'parking' ? '' : route; // un parking choisi s'affiche sur la page Parkings
   const admin = session.role === 'ADMIN';
+  useEffect(() => { scrollTo(0, 0); }, [page]);
 
   // Actualisation automatique (polling REST toutes les 2 s) : les données sont partagées par toutes les pages.
   const parkings = usePolling(listParkings);
@@ -49,6 +54,10 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   const error = parkings.error || reservations.error || alerts.error;
 
   const active = (alerts.data ?? []).filter(a => a.active);
+  const nameOf = (id: string) => {
+    const p = parkings.data?.find(x => x.parkingId === id);
+    return p ? shortName(p) : id;
+  };
 
   // Notifications à l'écran : une alerte active qui n'était pas là au tour précédent déclenche un message.
   const seen = useRef<Set<string> | null>(null);
@@ -66,79 +75,52 @@ function Shell({ session, onLogout }: { session: Session; onLogout: () => void }
   }, [alerts.data]);
 
   const nav = [
-    { key: '', label: 'Tableau de bord', icon: 'dashboard', badge: 0 },
-    { key: 'reservations', label: admin ? 'Réservations' : 'Mes réservations', icon: 'ticket', badge: 0 },
-    { key: 'alerts', label: 'Alertes', icon: 'bell', badge: active.length },
-    ...(admin ? [{ key: 'admin', label: 'Administration', icon: 'settings', badge: 0 }] : []),
+    { key: '', label: 'Parkings' },
+    { key: 'reservations', label: admin ? 'Réservations' : 'Mes réservations' },
+    { key: 'alerts', label: `Alertes (${active.length})` },
+    ...(admin ? [{ key: 'admin', label: 'Administration' }] : []),
   ];
 
   let content;
   switch (page) {
-    case 'parking':
-      content = <ParkingDetail parkingId={param ?? ''} reservations={reservations.data ?? []} session={session} refresh={refresh} />;
-      break;
     case 'reservations':
       content = <Reservations reservations={reservations.data} parkings={parkings.data ?? []} admin={admin} refresh={refresh} />;
       break;
     case 'alerts':
-      content = <Alerts alerts={alerts.data} />;
+      content = <Alerts alerts={alerts.data} parkings={parkings.data ?? []} />;
       break;
     case 'admin':
       content = admin
-        ? <Admin parkings={parkings.data ?? []} me={session.username} tab={param ?? ''} />
-        : <div className="empty">Cette page est réservée aux administrateurs.</div>;
+        ? <Admin parkings={parkings.data ?? []} me={session.username} tab={param} />
+        : <p className="notice">Cette page est réservée aux administrateurs.</p>;
       break;
     default:
-      content = <Dashboard parkings={parkings.data} />;
+      content = <Dashboard parkings={parkings.data} chosen={param} reservations={reservations.data ?? []} session={session} refresh={refresh} />;
   }
 
-  const worst = active.some(a => tone(a.type) === 'danger') ? 'danger' : 'warn';
-  const latest = active[0];
-
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <a className="brand" href="#/">
-          <span className="logo-wrap"><i className="ring" /><img src="/logo.png" alt="" /></span>
-          <span>Park<b>Net</b></span>
-        </a>
+    <>
+      <header className="topbar">
+        <a className="brand" href="#/"><img src="/logo-blanc.png" alt="" />ParkNet</a>
         <nav>
           {nav.map(n => (
-            <a key={n.key} href={'#/' + n.key} title={n.label}
-              className={page === n.key || (n.key === '' && page === 'parking') ? 'active' : ''}>
-              <Icon name={n.icon} /><span>{n.label}</span>
-              {n.badge > 0 && <em className="nav-badge" aria-label={n.badge + ' alertes actives'}>{n.badge}</em>}
-            </a>
+            <a key={n.key} href={'#/' + n.key} className={page === n.key ? 'on' : ''} aria-current={page === n.key ? 'page' : undefined}>{n.label}</a>
           ))}
         </nav>
-        <div className="me">
-          <div className="avatar">{session.username[0].toUpperCase()}</div>
-          <div className="who"><strong>{session.username}</strong><small>{admin ? 'Administrateur' : 'Utilisateur'}</small></div>
-          <button className="icon-btn light" onClick={onLogout} title="Se déconnecter" aria-label="Se déconnecter"><Icon name="logout" /></button>
-        </div>
-      </aside>
+        <span className="who">{session.username}<button onClick={onLogout}>Quitter</button></span>
+      </header>
       <main>
-        <div className={'live ' + (error ? '' : 'on')}>
-          <i />{error ? 'Connexion au serveur interrompue' : 'Actualisation automatique (toutes les 2 s)'}
-        </div>
-        {error && <div className="banner">{error}</div>}
-        {latest && page !== 'alerts' && (
-          <a className={'alert-strip ' + worst} href="#/alerts">
-            <strong>{active.length > 1 ? `${active.length} alertes actives` : 'Alerte active'}</strong>
-            <span>{latest.parkingId} · {typeLabels[latest.type] ?? latest.type}{alertDetail(latest.type, latest.message) && ' : ' + latest.message}</span>
-          </a>
-        )}
-        <div className="page" key={page + (param ?? '')}>{content}</div>
+        {error && <p className="notice" role="alert">{error}. Les données affichées sont les dernières reçues.</p>}
+        {content}
       </main>
       <div className="toasts" aria-live="polite">
         {toasts.map(t => (
-          <div key={t.key} className={'toast ' + tone(t.type)}>
-            <strong>{typeLabels[t.type] ?? t.type} · {t.parkingId}</strong>
-            {alertDetail(t.type, t.message) && <span>{t.message}</span>}
-            <small>{fmtTime(t.time)}</small>
-          </div>
+          <a key={t.key} className="toast" href="#/alerts">
+            <strong>{typeLabels[t.type] ?? t.type}, {nameOf(t.parkingId)}</strong>
+            <span>{alertDetail(t.type, t.message)} <small>{fmtTime(t.time)}</small></span>
+          </a>
         ))}
       </div>
-    </div>
+    </>
   );
 }

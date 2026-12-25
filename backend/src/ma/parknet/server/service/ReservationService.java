@@ -1,5 +1,6 @@
 package ma.parknet.server.service;
 
+import ma.parknet.common.Log;
 import ma.parknet.common.Protocol;
 import java.util.*;
 import java.util.concurrent.locks.Lock;
@@ -13,6 +14,7 @@ import ma.parknet.server.model.*;
  *      Si N threads visent la même place au même instant, un seul réussit.
  *   2. Côté agent : le gagnant envoie RESERVE en TCP et attend un ACK. L'agent vérifie,
  *      dans une méthode synchronized, que le capteur voit toujours la place libre.
+ * Sous le même verrou : un véhicule n'a qu'une réservation en cours, tous parkings confondus.
  *
  * Le verrou ne protège que la mémoire : aucun envoi réseau n'est fait en le tenant (règle README §6.3).
  * Toute opération qui attend l'agent suit trois temps : marquer sous verrou, envoyer hors verrou,
@@ -54,13 +56,26 @@ public class ReservationService {
 
     private static String key(String parkingId, int place) { return parkingId + "#" + place; }
 
+    /** « 12345-a-6 », « 12345 A 6 » et « 12345A6 » désignent le même véhicule. */
+    private static String vehicleOf(String plate) {
+        return plate.toUpperCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]", "");
+    }
+
+    /** La place n'est donnée qu'à l'auteur de la réservation : une plaque ne doit pas permettre de localiser autrui. */
+    private ServiceException vehicleBusy(Reservation other, String username) throws ServiceException {
+        String where = other.username.equals(username)
+                ? " (place " + other.place + ", " + parkings.findParkingById(other.parkingId).getName() + ")" : "";
+        return new ServiceException(409, "Ce véhicule a déjà une réservation en cours" + where);
+    }
+
     public Reservation reserve(String parkingId, int place, String username, String plate) throws ServiceException {
         Parking p = parkings.findParkingById(parkingId);
         if (!p.isOnline()) throw new ServiceException(503, "Ce parking est momentanément indisponible");
         if (place < 1 || place > p.getTotal()) throw new ServiceException(400, "Numéro de place invalide");
         plate = plate == null ? "" : plate.trim();
         int plateMax = settings.get(SettingsService.PLATE_MAX);
-        if (plate.isEmpty() || plate.length() > plateMax)
+        String vehicle = vehicleOf(plate);
+        if (vehicle.isEmpty() || plate.length() > plateMax)
             throw new ServiceException(400, "Immatriculation requise (" + plateMax + " caractères max)");
 
         // Le délai d'expiration en vigueur au moment de la réservation fixe son échéance :
@@ -71,14 +86,19 @@ public class ReservationService {
                 parkingId, place, username, plate, now, now + ttlMs);
         String k = key(parkingId, place);
 
-        // Verrouillage atomique côté serveur — un seul thread peut réserver la même place
+        // Verrouillage atomique côté serveur — un seul thread peut réserver la même place,
+        // et un seul peut réserver pour le même véhicule
+        Reservation sameVehicle = null;
         lock.lock();
         try {
             if (byPlace.containsKey(k)) throw new ServiceException(409, "Cette place est déjà réservée");
-            byPlace.put(k, r);
+            for (Reservation other : byPlace.values())
+                if (vehicleOf(other.plate).equals(vehicle)) sameVehicle = other;
+            if (sameVehicle == null) byPlace.put(k, r);
         } finally {
             lock.unlock();
         }
+        if (sameVehicle != null) throw vehicleBusy(sameVehicle, username);
 
         boolean confirmed = false;
         try {
@@ -139,6 +159,22 @@ public class ReservationService {
         freePlace(r, ReservationStatus.LIBEREE);
         addHistory(HistoryType.LIBERATION, r, username, "Libération de la place " + r.place + " (" + r.id + ")");
         return r;
+    }
+
+    /**
+     * Appelée quand un compte est supprimé : ses réservations actives sont annulées, les places sont rendues.
+     * Une voiture déjà garée (UTILISEE) garde sa place : un administrateur la libère à son départ.
+     */
+    public void cancelAllOf(String username) {
+        for (Reservation r : listReservations(username, false)) {
+            if (r.getStatus() != ReservationStatus.ACTIVE) continue;
+            try {
+                cancel(r.id, username, false);
+            } catch (ServiceException e) {
+                // Une autre opération vient de la changer, sinon elle expirera
+                Log.info("Réservation " + r.id + " non annulée : " + e.getMessage());
+            }
+        }
     }
 
     /** Appelée par le watchdog : libère les réservations non honorées à temps. */

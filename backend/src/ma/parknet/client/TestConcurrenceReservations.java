@@ -10,7 +10,7 @@ import java.rmi.registry.LocateRegistry;
  * Programme de test de concurrence des réservations.
  * Lance N threads qui tentent tous de réserver la même place au même moment.
  * Résultat attendu : 1 réservation acceptée, N-1 refusées.
- * Usage : java TestConcurrenceReservations <host> <port> <parkingId> <place> <nbThreads>
+ * Usage : java -cp out ma.parknet.client.TestConcurrenceReservations <host> <port> <parkingId> <place> <nbThreads>
  * Conforme au cours : new Thread(), wait()/notifyAll(), synchronized.
  */
 public class TestConcurrenceReservations {

@@ -266,17 +266,22 @@ public class TcpServer implements Runnable, AgentGateway {
             // Exception : une connexion qui vient de s'inscrire n'a pas encore pu passer EN_LIGNE ;
             // pendant agent.timeout.seconds, elle n'est pas remplaçable (deux REGISTER simultanés).
             AgentHandler old;
+            boolean accepted;
             long now = System.currentTimeMillis();
             long graceMs = settings.get(SettingsService.AGENT_TIMEOUT_SECONDS) * 1000L;
             synchronized (connections) {
                 old = connections.get(id);
-                if (old != null && (parkings.isOnline(id) || now - old.registeredAt < graceMs)) {
-                    send(Json.obj("type", Protocol.TYPE_REJECTED,
-                            "reason", "Un agent avec l'identifiant " + id + " est déjà connecté"));
-                    return false;
+                accepted = old == null || (!parkings.isOnline(id) && now - old.registeredAt >= graceMs);
+                if (accepted) {
+                    registeredAt = now;
+                    connections.put(id, this);
                 }
-                registeredAt = now;
-                connections.put(id, this);
+            }
+            // Envoi hors du verrou connections (règle README §6.3)
+            if (!accepted) {
+                send(Json.obj("type", Protocol.TYPE_REJECTED,
+                        "reason", "Un agent avec l'identifiant " + id + " est déjà connecté"));
+                return false;
             }
             if (old != null) {
                 Log.info("Agent " + id + " : ancienne connexion TCP morte, remplacée par la nouvelle");

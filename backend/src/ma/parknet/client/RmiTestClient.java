@@ -1,5 +1,6 @@
 package ma.parknet.client;
 
+import ma.parknet.common.Protocol;
 import ma.parknet.server.model.*;
 import ma.parknet.server.rmi.ParkNetRemote;
 import ma.parknet.server.service.ServiceException;
@@ -122,7 +123,7 @@ public class RmiTestClient {
         }
 
         String parkingId = target.parkingId();
-        int place = target.places().lastIndexOf('F') + 1;
+        int place = target.places().lastIndexOf(Protocol.STATE_FREE) + 1;
         int n = 50;
         System.out.println("  " + n + " threads tentent de réserver la place "
                 + place + " de " + parkingId + " en même temps...");

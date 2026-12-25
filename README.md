@@ -1,8 +1,38 @@
-# ParkNet – README provisoire (conventions d'équipe)
+# ParkNet
 
-> Fichier temporaire. Il sera remplacé par le vrai guide d'installation (livrable 9) à la fin du projet.
-> Tout le code doit respecter ce fichier. Pour changer une règle, ouvrez une issue et obtenez l'accord des 3 lots.
-> Détails et justifications : `docs/DOCUMENT_CADRAGE.md`.
+Surveillance et réservation de places de parking. Chaque parking est un **agent** Java qui simule ses capteurs. Un **serveur central** reçoit leur état et gère les réservations. On l'utilise par un **site web** (REST) ou par un **client Java** (RMI).
+
+## Installation et lancement
+
+**Prérequis** : JDK 17 ou plus (`java -version` et `javac -version` doivent répondre). Rien d'autre à installer : le site est fourni construit dans `frontend/dist`.
+
+Depuis la racine du projet, sous Windows (mêmes noms en `.sh` sous Linux ou macOS) :
+
+| Étape | Commande | Effet |
+|---|---|---|
+| 1 | `1-compiler.bat` | compile le backend dans `out/` |
+| 2 | `2-serveur.bat` | démarre le serveur central |
+| 3 | `3-agents.bat` | démarre les 4 agents, une fenêtre par agent (en `.sh` : arrière-plan, journaux dans `logs/`) |
+| 4 | `4-client-rmi.bat` | démarre le client RMI ; l'option 8 lance le test de concurrence |
+
+Ouvrir ensuite `http://localhost:8080`. S'il n'existe aucun compte, le serveur crée `admin` (rôle `ADMIN`) et `user` (rôle `USER`) ; leurs mots de passe par défaut sont dans `AuthService`.
+
+**Console d'un agent** : `status`, `panne [secondes]`, `anomalie`, `remplir`, `vider`, `auto`, `quitter`. Le serveur s'arrête en fermant sa fenêtre.
+
+**Modifier le site** : Node.js, puis `npm install` et `npm run build` dans `frontend/`.
+
+**Test de concurrence en ligne de commande** (viser une place libre) : `java -cp out ma.parknet.client.TestConcurrenceReservations 127.0.0.1 1099 PARKING_01 <place> 50`
+
+| Problème | Cause probable |
+|---|---|
+| `Address already in use` | un serveur tourne déjà, ou un port est pris : le changer dans `config/server.properties` (et dans `config/agents/` pour 9000 et 9001) |
+| « Un agent avec l'identifiant … est déjà connecté » | l'agent est lancé deux fois |
+| Parking `INACTIF` | l'agent est arrêté ou en panne simulée |
+
+---
+
+> **La suite est la convention de l'équipe.** Tout le code doit la respecter. Pour changer une règle, ouvrir une issue et obtenir l'accord des 3 lots.
+> Architecture et contrats détaillés : `docs/DOCUMENT_CADRAGE.md`.
 
 ---
 
@@ -14,22 +44,23 @@ parknet/
 ├─ .gitignore
 ├─ docs/
 │   ├─ DOCUMENT_CADRAGE.md        Architecture et contrats
-│   ├─ decisions.md               Journal des décisions (à créer)
-│   └─ rapport/                   Rapport UML et captures des tests (à créer)
+│   ├─ CHARTE_INTERFACE_B_C.md    Vocabulaire et formes entre serveur et web
+│   └─ rapport/                   Rapport (Word, PDF), présentation, captures, diagrammes
 ├─ config/
 │   ├─ server.properties
 │   └─ agents/parking01..04.properties
 ├─ data/                          Fichiers générés à l'exécution (users, historique, CSV)
 ├─ backend/src/ma/parknet/
 │   ├─ common/                    Config, Json, Log, Protocol (constantes)     [PARTAGÉ]
-│   ├─ agent/                     ParkingAgent, ParkingLot                     [LOT A]
+│   ├─ agent/                     ParkingAgent, ParkingLot, threads            [LOT A]
 │   ├─ server/
 │   │   ├─ CentralServer.java     Point d'entrée du serveur
 │   │   ├─ model/                 Parking, ParkingInfo, Reservation,
 │   │   │                         HistoryEntry, Alert, User, enums (Serializable) [PARTAGÉ]
-│   │   ├─ network/               UdpServer, TcpServer, AgentHandler           [LOT B]
+│   │   ├─ network/               UdpServer, TcpServer                         [LOT B]
 │   │   ├─ service/               ParkingService, ReservationService, AuthService,
-│   │   │                         HistoryService, NotificationService, Watchdog [LOT B]
+│   │   │                         HistoryService, NotificationService,
+│   │   │                         SettingsService, AgentGateway                [LOT B]
 │   │   ├─ rmi/                   ParkNetRemote, ParkNetRemoteImpl             [LOT B]
 │   │   └─ api/                   RestController                               [LOT C]
 │   └─ client/                    RmiTestClient, TestConcurrenceReservations   [LOT B]
@@ -123,7 +154,7 @@ Portées : `agent`, `server`, `rmi`, `api`, `web`, `common`, `config`. Exemple :
 | Verbe | Sens |
 |---|---|
 | `get…` | lire une valeur déjà en mémoire, sans effet de bord |
-| `find…` | chercher, peut renvoyer `null` ou `Optional` |
+| `find…` | chercher ; dans un service, lève une `ServiceException` 404 si rien n'est trouvé |
 | `list…` | renvoyer une liste |
 | `create…`, `add…` | ajouter |
 | `update…`, `set…` | modifier |
@@ -153,7 +184,7 @@ Portées : `agent`, `server`, `rmi`, `api`, `web`, `common`, `config`. Exemple :
 - **Rôle** : `ADMIN`, `USER`.
 - **Type d'historique** (un type d'alerte en est un sous-ensemble) : `ENTREE`, `SORTIE`, `RESERVATION`, `ARRIVEE`, `ANNULATION`, `LIBERATION`, `EXPIRATION`, `ALERTE_SEUIL`, `ALERTE_SEUIL_LEVEE`, `SEUIL_MODIFIE`, `COMPLET`, `PLACES_DISPONIBLES`, `ANOMALIE`, `AGENT_INACTIF`, `AGENT_RECONNECTE`, `CONNEXION`.
   Correspondance avec les événements de l'agent : `ENTRY` → `ENTREE`, `EXIT` → `SORTIE`, `FULL` → `COMPLET`, `SPACE_AVAILABLE` → `PLACES_DISPONIBLES`, `ANOMALY` → `ANOMALIE`.
-- **Alerte active** (champ `active` de `Alert`) : `COMPLET` jusqu'à `PLACES_DISPONIBLES`, `ALERTE_SEUIL` jusqu'à `ALERTE_SEUIL_LEVEE`, `AGENT_INACTIF` jusqu'à `AGENT_RECONNECTE`. `ANOMALIE` est ponctuelle : `active = false`. **[À VALIDER]**
+- **Alerte active** (champ `active` de `Alert`) : `COMPLET` jusqu'à `PLACES_DISPONIBLES`, `ALERTE_SEUIL` jusqu'à `ALERTE_SEUIL_LEVEE`, `AGENT_INACTIF` jusqu'à `AGENT_RECONNECTE`. `ANOMALIE` est ponctuelle : `active = false`.
 - **Événement agent** (`event`) : `ENTRY`, `EXIT`, `FULL`, `SPACE_AVAILABLE`, `ANOMALY`.
 - **Action `SET_PLACE`** : `RESERVE`, `CHECK_IN`, `FREE`.
 
@@ -168,26 +199,25 @@ Portées : `agent`, `server`, `rmi`, `api`, `web`, `common`, `config`. Exemple :
 | REST (web) | `8080` | JSON, en-tête `Authorization: Bearer <token>`, erreurs `{ "error": "..." }` |
 | RMI | `1099` (objet `1100`) | Interface `ParkNetRemote`, modèles `Serializable` |
 
-Aucun port, délai ou seuil n'est écrit dans le code : tout vient des fichiers `.properties` via `Config`.
-Spécification complète (champs, routes, interface RMI) : `docs/DOCUMENT_CADRAGE.md`, §4.
+Les ports, délais et seuils se règlent dans les fichiers `.properties` (lus par `Config` et `SettingsService`). Le code ne contient que leurs valeurs par défaut et quelques constantes internes nommées.
+Spécification complète (champs, routes, interface RMI) : `docs/DOCUMENT_CADRAGE.md`, partie 4.
 
-Codes HTTP que `RestController` déduit de `ServiceException.status` : `400` requête invalide, `401` non connecté, `403` rôle insuffisant, `404` introuvable, `405` méthode non autorisée, `409` conflit (place déjà prise), `413` corps trop gros, `503` agent injoignable ou sans réponse.
-L'ACK d'un ordre `SET_PLACE` est attendu **3 s** (valeur du `TcpServer`).
+Codes HTTP que `RestController` déduit de `ServiceException.status` : `400` requête invalide (un nombre décimal là où il faut un entier compris), `401` non connecté, `403` rôle insuffisant, `404` introuvable, `405` méthode non autorisée, `409` conflit (place déjà prise, véhicule ayant déjà une réservation en cours), `413` corps trop gros, `503` agent injoignable ou sans réponse.
+L'ACK d'un ordre `SET_PLACE` est attendu **3 s** (`agent.ack.timeout.ms`).
 
 ---
 
 ## 5. Composants partagés (noms figés)
 
-> Liste des classes et interfaces qu'un autre lot appelle. **Le nom, le package et la signature ne changent pas** sans la procédure « Modifier un contrat » (§2).
-> Le propriétaire publie d'abord, dans sa première PR, un **squelette qui compile** (classes et méthodes vides) pour que les autres codent contre lui sans attendre.
-> Les signatures ci-dessous sont des propositions à valider. Une fois mergées, **le code (Javadoc) fait foi** et on corrige cette section.
+> Liste des classes et interfaces qu'un autre lot appelle. **Le nom, le package et la signature ne changent pas** sans la procédure « Modifier un contrat » (partie 2).
+> **Le code (Javadoc) fait foi** : si une signature change, on corrige cette section dans la même PR.
 > **À la frontière entre le Lot B et le Lot C, la charte docs/CHARTE_INTERFACE_B_C.md prévaut** : vocabulaire figé, formes des objets, règles de merge. Les deux lots s'y engagent.
 
 ### 5.1 Qui utilise quoi
 
 | Lot | Fournit aux autres | Utilise des autres |
 |---|---|---|
-| A (agent) | Le protocole UDP/TCP (§4), les commandes `CONTROL` acceptées, ses fichiers `.properties` | `common/` uniquement. Aucune classe de `server/` |
+| A (agent) | Le protocole UDP/TCP (partie 4), les commandes `CONTROL` acceptées, ses fichiers `.properties` | `common/` uniquement. Aucune classe de `server/` |
 | B (serveur) | Les services de `server/service`, `ParkNetRemote`, `CentralServer` | `common/`, `model/`, le protocole du Lot A |
 | C (web) | `RestController` et le front | Les services du Lot B (jamais les sockets), `model/`, `common/` |
 
@@ -199,8 +229,8 @@ Les Lots A et B ne partagent aucune classe métier : ils communiquent seulement 
 |---|---|
 | `Config` | `Config(String path)`, `str(key, def)`, `integer(key, def)`, `decimal(key, def)` |
 | `Log` | `Log.info(String message)` |
-| `Json` | **[À VOTER]** si on garde le JSON maison : `Json.obj(Object... clésValeurs)`, `Json.stringify(Map)`, `Json.parseObject(String)`. Sinon remplacé par Gson |
-| `Protocol` | Constantes, à créer dans la première PR. États : `STATE_FREE`, `STATE_OCCUPIED`, `STATE_RESERVED`, `STATE_IN_USE`. Types TCP : `TYPE_REGISTER`, `TYPE_REGISTERED`, `TYPE_REJECTED`, `TYPE_EVENT`, `TYPE_SET_PLACE`, `TYPE_ACK`, `TYPE_CONTROL`. Actions : `ACTION_RESERVE`, `ACTION_CHECK_IN`, `ACTION_FREE`. Événements : `EVENT_ENTRY`, `EVENT_EXIT`, `EVENT_FULL`, `EVENT_SPACE_AVAILABLE`, `EVENT_ANOMALY` |
+| `Json` | JSON écrit par l'équipe, sans bibliothèque : `Json.obj(Object... clésValeurs)`, `Json.stringify(objet)`, `Json.parseObject(String)`, `Json.getString(map, clé)`, `Json.getInt(map, clé, défaut)` |
+| `Protocol` | Constantes. États : `STATE_FREE`, `STATE_OCCUPIED`, `STATE_RESERVED`, `STATE_IN_USE`. Types TCP : `TYPE_REGISTER`, `TYPE_REGISTERED`, `TYPE_REJECTED`, `TYPE_EVENT`, `TYPE_SET_PLACE`, `TYPE_ACK`, `TYPE_CONTROL`. Actions : `ACTION_RESERVE`, `ACTION_CHECK_IN`, `ACTION_FREE`. Événements : `EVENT_ENTRY`, `EVENT_EXIT`, `EVENT_FULL`, `EVENT_SPACE_AVAILABLE`, `EVENT_ANOMALY`. Pilotage : `CONTROL_OUTAGE`, `CONTROL_ANOMALY`, `CONTROL_FILL`, `CONTROL_EMPTY`, `CONTROL_AUTO` |
 
 Personne n'écrit une chaîne comme `"SET_PLACE"` ou un caractère comme `'F'` en dur : on utilise `Protocol`.
 
@@ -211,10 +241,10 @@ Personne n'écrit une chaîne comme `"SET_PLACE"` ou un caractère comme `'F'` e
 | `ParkingInfo` (record) | `parkingId`, `name`, `city`, `address`, `totalPlaces`, `occupiedPlaces`, `availablePlaces`, `reservedPlaces`, `occupancyRate` (0 à 100), `status` (`ParkingStatus`), `threshold`, `lastSeen` (ms), `places` (chaîne `F/O/R/U`) |
 | `Reservation` | `id`, `parkingId`, `place`, `username`, `plate`, `status` (`ReservationStatus`), `createdAt`, `expiresAt` |
 | `HistoryEntry` (record) | `time`, `type` (`HistoryType`), `parkingId`, `username`, `message` |
-| `Alert` (record) | `time`, `type` (`HistoryType`), `parkingId`, `message`, `active` (règle du §3) |
+| `Alert` (record) | `time`, `type` (`HistoryType`), `parkingId`, `message`, `active` (règle de la partie 3) |
 | `User` | `username`, `role` (`Role`). Le hash du mot de passe ne sort jamais du serveur |
-| Enums | `Role`, `ParkingStatus`, `ReservationStatus`, `HistoryType` : quatre fichiers de premier niveau dans `server/model/`, pas d'enum imbriqué dans `User` ou `Reservation`. Valeurs exactement celles du §3 |
-| `ServiceException` | `extends Exception`, `int status` (codes du §4) + message lisible. Située dans `server/service`, propriétaire Lot B |
+| Enums | `Role`, `ParkingStatus`, `ReservationStatus`, `HistoryType` : quatre fichiers de premier niveau dans `server/model/`, pas d'enum imbriqué dans `User` ou `Reservation`. Valeurs exactement celles de la partie 3 |
+| `ServiceException` | `extends Exception`, `int status` (codes de la partie 4) + message lisible. Située dans `server/service`, propriétaire Lot B |
 
 ### 5.4 Lot A : `agent/`
 
@@ -235,17 +265,18 @@ Ce que les autres lots peuvent compter dessus :
 | Classe | Package | Méthodes publiques |
 |---|---|---|
 | `CentralServer` | `server` | `main(String[] args)`, avec `args[0]` = `server.properties`. Démarre UDP, TCP, watchdog, RMI et `RestController`. Aucun serveur WebSocket : le front fait du polling toutes les 2 s |
-| `AuthService` | `service` | `AuthService(Config, SettingsService)`, `login(username, password)` renvoie le token, `logout(token)`, `requireUser(token)` (401), `requireAdmin(token)` (403), `createUser(username, password, role)`, `deleteUser(username)`, `setUserRole(username, role)`, `listUsers()` |
-| `ParkingService` | `service` | `listParkings()`, `searchParkings(query, city, onlyAvailable)`, `getParking(parkingId)`, `getGlobalOccupancyRate()`, `getGlobalThreshold()`, `setGlobalThreshold(value, adminUsername)` |
-| `ReservationService` | `service` | `reserve(parkingId, place, username, plate)`, `cancel(reservationId, username, isAdmin)`, `checkIn(...)`, `release(...)`, `listReservations(username, isAdmin)`. Mêmes noms en REST et en RMI. Statuts : `ReservationStatus` (§3) |
+| `AuthService` | `service` | `AuthService(Config, SettingsService)`, `login(username, password)` renvoie le token, `logout(token)`, `requireUser(token)` (401), `requireAdmin(token)` (403), `createUser(username, password, role)`, `deleteUser(username)` (coupe ses sessions et annule ses réservations actives), `setUserRole(username, role)`, `listUsers()` |
+| `ParkingService` | `service` | `listParkings()`, `searchParkings(query, city, onlyAvailable)`, `getParking(parkingId)`, `getGlobalOccupancyRate()`, `getGlobalThreshold()`, `setGlobalThreshold(value, adminUsername)`, `getParkingThreshold(parkingId)`, `setParkingThreshold(parkingId, valueOrNull, adminUsername)`. Contient le thread `watchdog` |
+| `ReservationService` | `service` | `reserve(parkingId, place, username, plate)`, `cancel(reservationId, username, isAdmin)`, `checkIn(...)`, `release(...)`, `listReservations(username, isAdmin)`, `cancelAllOf(username)`. Mêmes noms en REST et en RMI. Une seule réservation en cours par véhicule, tous parkings confondus (`409` sinon). Statuts : `ReservationStatus` (partie 3) |
 | `HistoryService` | `service` | `addEntry(HistoryType type, parkingId, username, message)`, `listEntries(HistoryType typeOrNull, parkingIdOrNull, limit)`, `exportCsv()` renvoie le texte CSV |
 | `NotificationService` | `service` | `publishAlert(HistoryType type, parkingId, message)`, `listAlerts()` renvoie `List<Alert>` (champ `active` compris) |
+| `SettingsService` | `service` | `get(key)`, `listSettings()`, `setSetting(key, value, adminUsername)` : réglages modifiables par l'administrateur, enregistrés dans `data/settings.properties` |
 | `AgentGateway` | `service` | Interface implémentée par `TcpServer` : `sendPlaceOrder(parkingId, action, place)` (attend l'ACK, 3 s max), `sendControl(parkingId, action, seconds)` |
-| `ParkNetRemote` | `rmi` | Interface RMI. Liste des méthodes : `DOCUMENT_CADRAGE.md` §4.7 |
+| `ParkNetRemote` | `rmi` | Interface RMI. Liste des méthodes : `DOCUMENT_CADRAGE.md` partie 4.7 |
 | `RmiTestClient` | `client` | `main(String[] args)` : démo RMI en console |
-| `TestConcurrenceReservations` | `client` | `main(String[] args)` : nombre de threads, `parkingId`, `place`. Affiche `N succès, M refus` |
+| `TestConcurrenceReservations` | `client` | `main(String[] args)` : hôte, port RMI, `parkingId`, place, nombre de threads. Affiche les réservations acceptées et refusées |
 
-Internes au Lot B, que personne d'autre n'appelle : `UdpServer`, `TcpServer`, `AgentHandler`, `Watchdog`, `ParkNetRemoteImpl`.
+Internes au Lot B, que personne d'autre n'appelle : `UdpServer`, `TcpServer` (et sa classe interne `AgentHandler`), `WatchdogThread` (classe interne de `ParkingService`), `ParkNetRemoteImpl`.
 
 ### 5.6 Lot C : `api/` et `frontend/`
 
@@ -253,22 +284,16 @@ Internes au Lot B, que personne d'autre n'appelle : `UdpServer`, `TcpServer`, `A
 |---|---|
 | `RestController` | `RestController(Config, AuthService, ParkingService, ReservationService, HistoryService, NotificationService, AgentGateway, SettingsService)`, `start()`, `stop()`. Le 7e paramètre sert à la seule route `POST /api/parkings/{id}/control`. Le Lot B l'appelle dans `CentralServer`. Aucune règle métier dedans : il traduit HTTP vers un appel de service, et `ServiceException.status` vers le code HTTP |
 | Pages du front | `login`, `dashboard`, `parking-detail`, `reservations`, `alerts`, `admin` (un fichier par page dans `frontend/src/pages/`, noms en minuscules avec tirets). Deux fichiers qui ne diffèrent que par la casse sont interdits : Windows n'en garde qu'un et `git pull` échoue |
-| Fichier d'appels API | `frontend/src/api.ts` : **tous** les appels au serveur y passent. Une fonction par route du §4.8, nommée comme la méthode de service (`listParkings`, `reserve`, `cancel`…) |
-
-### 5.7 Écarts entre les lots (revus le 23/12)
-
-Les 12 écarts relevés le 20/12 sont corrigés : `main` compile. L'agent a été testé avec le vrai serveur : 4 agents en parallèle, réservation, panne, reconnexion.
-
-- `WebSocketServer` est supprimé. Le front interroge le serveur toutes les 2 s.
-- Un événement d'agent inconnu est encore rangé en `CONNEXION` dans l'historique. Cela n'arrive pas avec nos agents, qui n'envoient que les 5 événements du contrat.
+| Fichier d'appels API | `frontend/src/api.ts` : **tous** les appels au serveur y passent. Une fonction par route de la partie 4.8, nommée comme la méthode de service (`listParkings`, `reserve`, `cancel`…) |
 
 ---
+
 ## 6. Règles de concurrence (obligatoires)
 
 1. Toute donnée partagée entre threads est protégée : méthodes `synchronized`, `ReentrantLock` ou collection concurrente.
 2. Un drapeau lu par un autre thread est `volatile`.
 3. **Jamais de verrou tenu pendant une opération réseau** (envoi TCP, attente d'ACK, appel RMI).
-4. **Un verrou par parking** pour l'état des places (`Parking`, `ParkingLot`). Exception **[À VALIDER]** : `ReservationService` a un seul verrou pour ses listes, car il ne protège que des accès mémoire très courts.
+4. **Un verrou par parking** pour l'état des places (`Parking`, `ParkingLot`). Exception : `ReservationService` a un seul verrou pour ses listes, car il ne protège que des accès mémoire très courts.
 5. `lock()` est toujours suivi de `try { ... } finally { unlock(); }`.
 6. `wait()` est toujours dans un `while`.
 7. Chaque thread a un nom.
@@ -279,7 +304,7 @@ Les 12 écarts relevés le 20/12 sont corrigés : `main` compile. L'agent a ét�
 
 - Encodage **UTF-8** partout (fichiers, sockets, CSV). Fin de ligne **LF**.
 - Logs via `Log.info(...)`. Pas de `System.out.println` dispersé.
-- Pas de `catch` vide : on journalise l'erreur ou on la relance.
+- Pas de `catch` vide : on journalise l'erreur ou on la relance. Seule exception : la fermeture d'une socket, avec une variable nommée `ignored`.
 - Erreurs métier : `ServiceException` avec un message lisible par l'utilisateur.
 - Dates : `java.time` uniquement.
 - Chaque classe a une Javadoc de 2 à 3 lignes : son rôle et les threads qui l'utilisent. On commente le **pourquoi**, pas le **quoi**.
@@ -287,25 +312,10 @@ Les 12 écarts relevés le 20/12 sont corrigés : `main` compile. L'agent a ét�
 
 ---
 
-## 8. Lancement (provisoire)
-
-Prérequis : JDK 17 ou plus. Depuis la racine du projet, sous Windows (`.sh` sous Linux ou macOS) :
-
-```bash
-1-compiler.bat      # compile le backend dans out/
-2-serveur.bat       # démarre le serveur central
-3-agents.bat        # démarre les 4 agents (parking01..04), une fenêtre par agent
-4-client-rmi.bat    # démarre le client RMI de test
-```
-Ouvrir ensuite `http://localhost:8080`.
-Commandes de la console d'un agent : `status`, `panne [secondes]`, `anomalie`, `remplir`, `vider`, `auto`, `quitter`.
-
----
-
-## 9. Responsables
+## 8. Responsables
 
 | Lot | Responsable | Périmètre |
 |---|---|---|
 | A | Ibrahim | Agent, simulation, UDP/TCP côté agent, panne, config agents |
-| B | Artur | Serveur réseau, watchdog, réservations, historique/CSV, RMI, test de concurrence |
+| B | Jean-Arthur | Serveur réseau, watchdog, réservations, historique/CSV, RMI, test de concurrence |
 | C | Mohammed | Web, REST, authentification côté UI, filtres, alertes, admin |

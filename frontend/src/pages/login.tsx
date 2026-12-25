@@ -2,7 +2,6 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { login, register } from '../api';
 import type { Session } from '../api';
-import { Car } from '../anim';
 
 export function Login({ onLogin }: { onLogin: (s: Session) => void }) {
   const [signup, setSignup] = useState(false);
@@ -24,24 +23,15 @@ export function Login({ onLogin }: { onLogin: (s: Session) => void }) {
   }
 
   return (
-    <div className="login">
-      <section className="login-hero">
-        {Array.from({ length: 14 }, (_, i) => <i key={i} className="bubble" style={{ ['--i' as string]: i }} />)}
-        <div className="road" aria-hidden="true">
-          <Car className="d0" /><Car className="d1" /><Car className="d2" /><div className="road-line" />
-        </div>
-        <div className="hero-logo"><i className="ring" /><i className="ring r2" /><img src="/logo.png" alt="Logo ParkNet" /></div>
-        <h1>Park<b>Net</b></h1>
-        <p>Vos parkings, vos places et vos réservations, suivis en temps réel.</p>
-        <ul>
-          <li>Disponibilité place par place</li>
-          <li>Réservation sans conflit</li>
-          <li>Alertes et détection des pannes</li>
-        </ul>
+    <main className="entry">
+      <section className="board">
+        <img src="/logo-blanc.png" alt="" />
+        <h1>ParkNet</h1>
+        <p>Vos parkings et vos places, en temps réel</p>
       </section>
-      <section className="login-form">
+      <section className="ticket">
+        <h2>{signup ? 'Créer un compte' : 'Connexion'}</h2>
         <form onSubmit={submit}>
-          <h2>{signup ? 'Créer un compte' : 'Connexion'}</h2>
           <label>Identifiant
             <input value={username} onChange={e => setUsername(e.target.value)} autoFocus required autoComplete="username" />
           </label>
@@ -49,14 +39,14 @@ export function Login({ onLogin }: { onLogin: (s: Session) => void }) {
             <input type="password" value={password} onChange={e => setPassword(e.target.value)} required
               minLength={signup ? 6 : 1} autoComplete={signup ? 'new-password' : 'current-password'} />
           </label>
-          {error && <div className="form-error">{error}</div>}
-          <button className="btn primary wide" disabled={busy}>{signup ? 'Créer mon compte' : 'Se connecter'}</button>
-          <button type="button" className="btn link" onClick={() => { setSignup(!signup); setError(''); }}>
+          {error && <p className="error" role="alert">{error}</p>}
+          <button className="btn wide" disabled={busy}>{signup ? 'Créer mon compte' : 'Se connecter'}</button>
+          <button type="button" className="link" onClick={() => { setSignup(!signup); setError(''); }}>
             {signup ? 'J’ai déjà un compte' : 'Pas encore de compte ? S’inscrire'}
           </button>
-          {!signup && <p className="hint">Comptes de démonstration : <code>admin / admin123</code> · <code>user / user123</code></p>}
+          {!signup && <p className="note">Comptes de démonstration : admin / admin123 et user / user123</p>}
         </form>
       </section>
-    </div>
+    </main>
   );
 }

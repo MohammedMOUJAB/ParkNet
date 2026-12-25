@@ -10,7 +10,6 @@ public class Parking {
     private long lastSeq;
     private String session;
     private boolean online;
-    private Integer threshold;      // seuil d'alerte propre à ce parking (null = seuil global)
     private boolean alerting;
 
     public Parking(String id) { this.id = id; }
@@ -57,8 +56,6 @@ public class Parking {
     public synchronized String getPlaces() { return places; }
     public synchronized long getLastSeen() { return lastSeen; }
     public synchronized boolean isOnline() { return online; }
-    public synchronized Integer getThreshold() { return threshold; }
-    public synchronized void setThreshold(Integer t) { threshold = t; }
     public synchronized boolean isAlerting() { return alerting; }
     public synchronized void setAlerting(boolean a) { alerting = a; }
 }
