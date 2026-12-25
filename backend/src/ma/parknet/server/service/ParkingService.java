@@ -153,7 +153,8 @@ public class ParkingService {
         } else if (Protocol.EVENT_ANOMALY.equals(type)) {
             event(HistoryType.ANOMALIE, id, message);
         } else {
-            history.addEntry(HistoryType.CONNEXION, id, "", type + " : " + message);
+            // Hors contrat : journalisé, jamais rangé dans l'historique (charte B/C §2)
+            Log.info("Événement inconnu de " + id + " ignoré : " + type);
         }
     }
 

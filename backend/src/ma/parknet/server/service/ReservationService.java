@@ -1,5 +1,6 @@
 package ma.parknet.server.service;
 
+import ma.parknet.common.Log;
 import ma.parknet.common.Protocol;
 import java.util.*;
 import java.util.concurrent.locks.Lock;
@@ -158,6 +159,22 @@ public class ReservationService {
         freePlace(r, ReservationStatus.LIBEREE);
         addHistory(HistoryType.LIBERATION, r, username, "Libération de la place " + r.place + " (" + r.id + ")");
         return r;
+    }
+
+    /**
+     * Appelée quand un compte est supprimé : ses réservations actives sont annulées, les places sont rendues.
+     * Une voiture déjà garée (UTILISEE) garde sa place : un administrateur la libère à son départ.
+     */
+    public void cancelAllOf(String username) {
+        for (Reservation r : listReservations(username, false)) {
+            if (r.getStatus() != ReservationStatus.ACTIVE) continue;
+            try {
+                cancel(r.id, username, false);
+            } catch (ServiceException e) {
+                // Une autre opération vient de la changer, sinon elle expirera
+                Log.info("Réservation " + r.id + " non annulée : " + e.getMessage());
+            }
+        }
     }
 
     /** Appelée par le watchdog : libère les réservations non honorées à temps. */

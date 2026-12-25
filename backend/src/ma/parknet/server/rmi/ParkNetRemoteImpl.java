@@ -4,13 +4,12 @@ import java.rmi.RemoteException;
 import java.rmi.server.UnicastRemoteObject;
 import java.util.List;
 import ma.parknet.server.model.*;
-import ma.parknet.server.model.Role;
 import ma.parknet.server.service.*;
 
 /**
  * Implémentation RMI : délègue aux mêmes services métier que l'API REST.
  * Exportée sur le port RMI objet (1100), enregistrée dans le registre (1099).
- * Utilisée par le thread RMI côté client.
+ * Appelée par les threads RMI du serveur : un par appel distant, créés par Java.
  */
 public class ParkNetRemoteImpl extends UnicastRemoteObject implements ParkNetRemote {
     private static final long serialVersionUID = 1L;

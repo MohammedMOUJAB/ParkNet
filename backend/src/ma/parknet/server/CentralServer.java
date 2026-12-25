@@ -31,6 +31,7 @@ public class CentralServer {
         TcpServer tcp = new TcpServer(cfg.integer("tcp.port", 9001), settings);
         ReservationService reservations = new ReservationService(parkings, tcp, history, notifications, settings);
         tcp.bind(parkings, reservations);
+        auth.bind(reservations);
         parkings.start(reservations);
 
         UdpServer udp = new UdpServer(cfg.integer("udp.port", 9000), parkings);
