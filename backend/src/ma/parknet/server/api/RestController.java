@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpServer;
 import ma.parknet.common.Config;
 import ma.parknet.common.Json;
 import ma.parknet.common.Log;
+import ma.parknet.common.Protocol;
 import ma.parknet.server.model.Alert;
 import ma.parknet.server.model.HistoryEntry;
 import ma.parknet.server.model.HistoryType;
@@ -59,11 +60,11 @@ public class RestController {
     private static final Map<String, String> MIME = new HashMap<>();
 
     static {
-        CONTROL_ACTIONS.add("OUTAGE");
-        CONTROL_ACTIONS.add("ANOMALY");
-        CONTROL_ACTIONS.add("FILL");
-        CONTROL_ACTIONS.add("EMPTY");
-        CONTROL_ACTIONS.add("AUTO");
+        CONTROL_ACTIONS.add(Protocol.CONTROL_OUTAGE);
+        CONTROL_ACTIONS.add(Protocol.CONTROL_ANOMALY);
+        CONTROL_ACTIONS.add(Protocol.CONTROL_FILL);
+        CONTROL_ACTIONS.add(Protocol.CONTROL_EMPTY);
+        CONTROL_ACTIONS.add(Protocol.CONTROL_AUTO);
         MIME.put("html", "text/html; charset=utf-8");
         MIME.put("js", "text/javascript; charset=utf-8");
         MIME.put("css", "text/css; charset=utf-8");
@@ -266,7 +267,7 @@ public class RestController {
         String action = required(body, "action");
         if (!CONTROL_ACTIONS.contains(action)) throw new ServiceException(400, "Commande inconnue : " + action);
         int seconds = body.get("seconds") == null ? 0 : integer(body, "seconds");
-        if (action.equals("OUTAGE") && (seconds < 1 || seconds > MAX_OUTAGE_SECONDS)) {
+        if (action.equals(Protocol.CONTROL_OUTAGE) && (seconds < 1 || seconds > MAX_OUTAGE_SECONDS)) {
             throw new ServiceException(400, "Durée de panne invalide (1 à " + MAX_OUTAGE_SECONDS + " secondes)");
         }
         agents.sendControl(parkingId, action, seconds);
@@ -454,9 +455,13 @@ public class RestController {
         return v.toString();
     }
 
+    /** Un nombre décimal ou trop grand est refusé : intValue() seul le tronquerait (1.5 deviendrait 1). */
     private static int integer(Map<String, Object> body, String key) throws ServiceException {
         Object v = body.get(key);
-        if (v instanceof Number) return ((Number) v).intValue();
+        if (v instanceof Number) {
+            double d = ((Number) v).doubleValue();
+            if (d == (int) d) return (int) d;
+        }
         throw new ServiceException(400, "Champ numérique manquant ou invalide : " + key);
     }
 
@@ -545,7 +550,7 @@ public class RestController {
     private String statsCsv() {
         StringBuilder sb = new StringBuilder("Parking;Nom;Ville;Total;Occupées;Libres;Réservées;Taux d'occupation (%);Statut\r\n");
         for (ParkingInfo p : parkings.listParkings()) {
-            sb.append(String.join(";", csvCell(p.parkingId()), csvCell(p.name()), csvCell(p.city()),
+            sb.append(String.join(";", HistoryService.csv(p.parkingId()), HistoryService.csv(p.name()), HistoryService.csv(p.city()),
                     String.valueOf(p.totalPlaces()), String.valueOf(p.occupiedPlaces()), String.valueOf(p.availablePlaces()),
                     String.valueOf(p.reservedPlaces()), rate(p.occupancyRate()), String.valueOf(p.status()))).append("\r\n");
         }
@@ -555,11 +560,6 @@ public class RestController {
 
     private static String rate(double v) {
         return String.format(Locale.FRANCE, "%.1f", finite(v));
-    }
-
-    private static String csvCell(String s) {
-        if (s == null) return "";
-        return s.contains(";") || s.contains("\"") || s.contains("\n") ? "\"" + s.replace("\"", "\"\"") + "\"" : s;
     }
 
     // ================================================================ réponses

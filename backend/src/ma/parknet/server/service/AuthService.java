@@ -86,6 +86,7 @@ public class AuthService {
     private final SecureRandom random = new SecureRandom();
     private final Path file;
     private final SettingsService settings;   // expiration des sessions, longueurs : lus à chaque usage
+    private volatile ReservationService reservations;   // pour annuler les réservations d'un compte supprimé
 
     public AuthService(Config config, SettingsService settings) throws IOException {
         this.settings = settings;
@@ -104,6 +105,11 @@ public class AuthService {
             }
             Log.info("Aucun compte trouvé : comptes par défaut créés (admin, user) dans " + file);
         }
+    }
+
+    /** Appelée par CentralServer au démarrage : ReservationService est créé après AuthService. */
+    public void bind(ReservationService reservations) {
+        this.reservations = reservations;
     }
 
     // ================================================================ sessions
@@ -196,21 +202,26 @@ public class AuthService {
         Log.info("Compte créé : " + username + " (" + role + ")");
     }
 
-    public synchronized void deleteUser(String username) throws ServiceException {
-        Account a = find(username);
-        if (a.role == Role.ADMIN && adminCount() == 1) {
-            throw new ServiceException(409, "Impossible de supprimer le dernier administrateur");
-        }
-        Map<String, Account> next = new TreeMap<>(accounts);
-        next.remove(key(username));
-        commit(next);
+    /** Supprime le compte, coupe ses sessions, puis annule ses réservations actives. */
+    public void deleteUser(String username) throws ServiceException {
+        Account a;
+        synchronized (this) {
+            a = find(username);
+            if (a.role == Role.ADMIN && adminCount() == 1) {
+                throw new ServiceException(409, "Impossible de supprimer le dernier administrateur");
+            }
+            String k = key(username);
+            Map<String, Account> next = new TreeMap<>(accounts);
+            next.remove(k);
+            commit(next);
 
-        // Ses sessions ouvertes sont coupées
-        String k = key(username);
-        Iterator<Session> it = tokens.values().iterator();
-        while (it.hasNext()) {
-            if (it.next().accountKey.equals(k)) it.remove();
+            Iterator<Session> it = tokens.values().iterator();
+            while (it.hasNext()) {
+                if (it.next().accountKey.equals(k)) it.remove();
+            }
         }
+        // Hors du verrou : l'annulation attend la réponse de l'agent (règle README §6.3)
+        reservations.cancelAllOf(a.username);
     }
 
     public synchronized void setUserRole(String username, Role role) throws ServiceException {

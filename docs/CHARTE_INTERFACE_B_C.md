@@ -1,8 +1,8 @@
 # Charte d'interface Lot B (serveur) et Lot C (REST + web)
 
-> Ce document est un engagement mutuel. Il fixe, à la frontière entre Artur (Lot B) et Mohammed (Lot C), les mots, les formes et les règles que **les deux** respectent.
+> Ce document est un engagement mutuel. Il fixe, à la frontière entre Jean-Arthur (Lot B) et Mohammed (Lot C), les mots, les formes et les règles que **les deux** respectent.
 > Il passe avant le code existant et avant les préférences de chacun. En cas de conflit avec le README, on corrige le README **et** cette charte dans la même PR.
-> Le README (§3 et §5) donne le détail des classes. Cette charte donne les règles et le vocabulaire commun.
+> Le README (parties 3 et 5) donne le détail des classes. Cette charte donne les règles et le vocabulaire commun.
 
 ---
 
@@ -16,7 +16,7 @@
 
 Règle d'or : **pour tout enum qui franchit la frontière B ↔ C, le nom de la constante Java est exactement la valeur JSON** (`ReservationStatus.ANNULEE` donne `"ANNULEE"`). Il n'y a **aucune table de traduction** à maintenir. Un `String.valueOf(enum)` suffit.
 
-La traduction anglais → français pour les messages de l'agent se fait **une seule fois**, dans `ParkingService.onAgentEvent` (table du §2). Elle ne se refait jamais ailleurs.
+La traduction anglais → français pour les messages de l'agent se fait **une seule fois**, dans `ParkingService.onAgentEvent` (table de la partie 2). Elle ne se refait jamais ailleurs.
 
 ---
 
@@ -31,29 +31,15 @@ Ces valeurs s'écrivent exactement ainsi dans le serveur, l'API REST, le front, 
 | Statut d'une réservation | `ReservationStatus` | `EN_ATTENTE` (interne, **jamais envoyé à un client**), `ACTIVE`, `UTILISEE`, `LIBEREE`, `ANNULEE`, `EXPIREE` |
 | Type d'historique et d'alerte | `HistoryType` | `ENTREE`, `SORTIE`, `RESERVATION`, `ARRIVEE`, `ANNULATION`, `LIBERATION`, `EXPIRATION`, `ALERTE_SEUIL`, `ALERTE_SEUIL_LEVEE`, `SEUIL_MODIFIE`, `COMPLET`, `PLACES_DISPONIBLES`, `ANOMALIE`, `AGENT_INACTIF`, `AGENT_RECONNECTE`, `CONNEXION` |
 
-### Correspondance avec le code actuel de B (à renommer)
-
-| Aujourd'hui dans le code | Devient |
-|---|---|
-| `PENDING` | `EN_ATTENTE` |
-| `IN_USE` | `UTILISEE` |
-| `COMPLETED` | `LIBEREE` |
-| `CANCELLED` | `ANNULEE` |
-| `EXPIRED` | `EXPIREE` |
-| type d'historique `CANCELLATION` | `ANNULATION` |
-| type d'historique `CHECK_IN` | `ARRIVEE` |
-| type d'historique `RELEASE` | `LIBERATION` |
-| `SPACE_AVAILABLE` rangé en `ALERTE_SEUIL_LEVEE` | `PLACES_DISPONIBLES` |
-| changement de seuil rangé en `ALERTE_SEUIL` | `SEUIL_MODIFIE` |
-| événement agent inconnu rangé en `CONNEXION` | ignoré avec un `Log.info`, jamais mélangé à `CONNEXION` |
+Les anciens noms anglais du serveur (`PENDING`, `CANCELLED`…) ont été remplacés par ces valeurs.
 
 ### Correspondance événement de l'agent → type d'historique
 
-`ENTRY` → `ENTREE`, `EXIT` → `SORTIE`, `FULL` → `COMPLET`, `SPACE_AVAILABLE` → `PLACES_DISPONIBLES`, `ANOMALY` → `ANOMALIE`.
+`ENTRY` → `ENTREE`, `EXIT` → `SORTIE`, `FULL` → `COMPLET`, `SPACE_AVAILABLE` → `PLACES_DISPONIBLES`, `ANOMALY` → `ANOMALIE`. Un autre événement est journalisé (`Log.info`) et ignoré : il n'entre jamais dans l'historique.
 
 ### Alerte active (champ `active`)
 
-`COMPLET` est active jusqu'à `PLACES_DISPONIBLES`. `ALERTE_SEUIL` jusqu'à `ALERTE_SEUIL_LEVEE`. `AGENT_INACTIF` jusqu'à `AGENT_RECONNECTE`. `ANOMALIE` est ponctuelle (`active = false`). **[À VALIDER par B et C]**
+`COMPLET` est active jusqu'à `PLACES_DISPONIBLES`. `ALERTE_SEUIL` jusqu'à `ALERTE_SEUIL_LEVEE`. `AGENT_INACTIF` jusqu'à `AGENT_RECONNECTE`. `ANOMALIE` est ponctuelle (`active = false`).
 
 ---
 
@@ -74,7 +60,7 @@ Ces valeurs s'écrivent exactement ainsi dans le serveur, l'API REST, le front, 
 3. **Jamais de `null` dans le JSON pour un texte.** Quand une valeur ne s'applique pas (événement global sans parking, action du système sans utilisateur), B met `""`. C n'a pas à tester `null`.
 4. **Un service lève `ServiceException(status, message)`** avec un message en français lisible par l'utilisateur, sans trace Java. `RestController` ne fait que traduire `status` en code HTTP.
 5. **Une opération porte le même nom partout** : méthode de service, méthode RMI, fonction de `api.ts`. Exemples : `reserve`, `cancel`, `checkIn`, `release`, `listParkings`, `getParking`.
-6. **Pas de chaîne magique.** Les valeurs de §2 viennent des enums. Les valeurs du protocole agent viennent de `Protocol`.
+6. **Pas de chaîne magique.** Les valeurs de la partie 2 viennent des enums. Les valeurs du protocole agent viennent de `Protocol`.
 
 ### Codes d'erreur (`ServiceException.status`)
 
@@ -97,9 +83,9 @@ Ces valeurs s'écrivent exactement ainsi dans le serveur, l'API REST, le front, 
 |---|---|---|
 | `server/service/`, `server/rmi/`, `server/network/`, `CentralServer` | B | B seul |
 | `server/api/`, `frontend/` | C | C seul |
-| `server/model/`, `common/`, `docs/CHARTE_INTERFACE_B_C.md`, README §3 et §5 | partagé | PR **approuvée par A, B et C** |
+| `server/model/`, `common/`, `docs/CHARTE_INTERFACE_B_C.md`, README parties 3 et 5 | partagé | PR **approuvée par A, B et C** |
 
-Les enums de §2 et les formes de §3 appartiennent à la zone partagée. Personne n'en change une valeur seul.
+Les enums de la partie 2 et les formes de la partie 3 appartiennent à la zone partagée. Personne n'en change une valeur seul.
 
 ---
 
@@ -115,10 +101,10 @@ Les enums de §2 et les formes de §3 appartiennent à la zone partagée. Person
 
 - [ ] `1-compiler` passe sur ma branche, **sans erreur** (le backend entier, pas seulement mon dossier).
 - [ ] Si le front a changé : `npm run build` passe dans `frontend/`.
-- [ ] Aucune valeur de §2 n'est écrite en dur : elle vient d'un enum.
+- [ ] Aucune valeur de la partie 2 n'est écrite en dur : elle vient d'un enum.
 - [ ] Aucun fichier de `server/model/` modifié sans l'accord des deux lots.
 - [ ] Je n'ai pas introduit de nom qui ne diffère d'un autre que par la casse (blocage de `git pull` sous Windows).
-- [ ] J'ai lancé le test de fumée du §7 qui concerne ma PR et noté le résultat dans la description.
+- [ ] J'ai lancé le test de fumée de la partie 7 qui concerne ma PR et noté le résultat dans la description.
 - [ ] Le relecteur est d'un **autre** lot et a lancé le code.
 
 **Règle de merge : `main` compile toujours.** Une PR dont la compilation échoue n'est pas mergée, même si elle ne touche qu'un petit fichier.
@@ -138,7 +124,7 @@ curl.exe -s http://localhost:8080/api/alerts -H "Authorization: Bearer <jeton>"
 ```
 
 À vérifier dans les réponses :
-- les clés de `ParkingInfo` sont celles du §3, et `status` vaut l'une des 4 valeurs de `ParkingStatus` ;
+- les clés de `ParkingInfo` sont celles de la partie 3, et `status` vaut l'une des 4 valeurs de `ParkingStatus` ;
 - le `status` de la réservation vaut `ACTIVE` ;
 - aucun champ texte n'est `null` ;
 - une seconde réservation de la même place, ou de la même immatriculation dans n'importe quel parking, renvoie **409** avec `{ "error": "..." }`.
@@ -150,7 +136,7 @@ curl.exe -s http://localhost:8080/api/alerts -H "Authorization: Bearer <jeton>"
 | Lot | Responsable | Engagé le | Commentaire |
 |---|---|---|---|
 | A | Ibrahim | | |
-| B | Artur | | |
+| B | Jean-Arthur | | |
 | C | Mohammed | | |
 
 Chacun approuve la PR qui introduit cette charte, avec le commentaire « J'ai lu la charte et je m'y conforme ».
