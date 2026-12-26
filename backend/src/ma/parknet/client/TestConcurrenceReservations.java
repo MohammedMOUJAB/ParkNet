@@ -4,7 +4,7 @@ import ma.parknet.server.model.Reservation;
 import ma.parknet.server.rmi.ParkNetRemote;
 import ma.parknet.server.service.ServiceException;
 
-import java.rmi.registry.LocateRegistry;
+import java.rmi.Naming;
 
 /**
  * Programme de test de concurrence des réservations.
@@ -39,7 +39,7 @@ public class TestConcurrenceReservations {
         System.out.println();
 
         // Connexion RMI
-        ParkNetRemote api = (ParkNetRemote) LocateRegistry.getRegistry(host, rmiPort).lookup("ParkNet");
+        ParkNetRemote api = (ParkNetRemote) Naming.lookup("rmi://" + host + ":" + rmiPort + "/ParkNet");
         String token = api.login("admin", System.getProperty("password", "admin123"));
 
         TestState state = new TestState();
