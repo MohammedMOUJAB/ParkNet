@@ -62,7 +62,7 @@ parknet/
 ├─ docs/
 │   ├─ DOCUMENT_CADRAGE.md        (ce document)
 │   ├─ CHARTE_INTERFACE_B_C.md    vocabulaire et formes entre serveur et web
-│   └─ rapport/                   Rapport UML (19 p.), présentation, captures des tests, diagrammes
+│   └─ rapport/                   Rapport, guide, scénarios de tests, présentation, captures, diagrammes
 ├─ config/
 │   ├─ server.properties
 │   └─ agents/parking01..04.properties
@@ -72,7 +72,7 @@ parknet/
 │   ├─ agent/                     ParkingAgent, ParkingLot                     (Lot A)
 │   ├─ server/
 │   │   ├─ CentralServer.java     point d'entrée
-│   │   ├─ model/                 Parking, ParkingInfo, Reservation, HistoryEntry, Alert, User (Serializable)
+│   │   ├─ model/                 Parking, ParkingInfo, Reservation, HistoryEntry, Alert, User (Serializable, sauf Parking)
 │   │   ├─ network/               UdpServer, TcpServer                         (Lot B)
 │   │   ├─ service/               ParkingService, ReservationService, AuthService,
 │   │   │                         HistoryService, NotificationService, SettingsService,
@@ -164,7 +164,7 @@ Reservation cancel(String token, String reservationId);
 List<Reservation> listReservations(String token);
 List<HistoryEntry> history(String token, int limit);
 ```
-Toutes les méthodes déclarent `throws RemoteException, ServiceException`. Tous les modèles sont `Serializable`.
+Toutes les méthodes déclarent `throws RemoteException, ServiceException`. Tous les modèles qu'elles renvoient sont `Serializable`.
 **Toute nouvelle méthode** (seuil, utilisateurs, export CSV, statistiques) est ajoutée ici **par PR**, avec accord du Lot B et du Lot C.
 
 ### 4.8 API REST
@@ -220,7 +220,7 @@ Chacun écrit sa partie du rapport (A : agent et threads, B : serveur, synchroni
 
 1. **Toute donnée partagée entre threads est protégée.** Soit une classe dont les méthodes sont `synchronized` (comme `ParkingLot`), soit un `ReentrantLock`, soit une collection concurrente (`ConcurrentHashMap`, `BlockingQueue`).
 2. **Drapeaux d'arrêt ou d'état** lus par un autre thread : `volatile`.
-3. **Jamais de `synchronized` ou de verrou tenu pendant une opération réseau** (envoi TCP, attente d'`ACK`, appel RMI). Un agent lent bloquerait tout le serveur.
+3. **Jamais de `synchronized` ou de verrou sur les données pendant une opération réseau** (envoi d'un ordre, attente d'`ACK`, appel RMI). Un agent lent bloquerait tout le serveur. Une seule exception : `send()` garde un verrou propre à la connexion, le temps d'écrire une ligne TCP, pour que deux messages ne se mélangent pas (voir README partie 6).
 4. **Un verrou par parking** pour l'état des places. Exception : un seul verrou pour les listes de `ReservationService` (voir README partie 6).
 5. `lock()` est toujours suivi de `try { ... } finally { unlock(); }`.
 6. `wait()` est toujours dans un `while`, jamais dans un `if`.

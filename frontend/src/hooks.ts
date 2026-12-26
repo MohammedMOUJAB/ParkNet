@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/** Période d'actualisation automatique (cadrage §1 : polling toutes les 2 s, pas de WebSocket). */
+/** Période d'actualisation automatique (cadrage, partie 1 : polling toutes les 2 s, pas de WebSocket). */
 export const POLL_MS = 2000;
 
 /**

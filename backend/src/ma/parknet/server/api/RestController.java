@@ -43,7 +43,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Façade REST du site web (cadrage §4.8) : traduit une requête HTTP en un appel de service, et une
+ * Façade REST du site web (cadrage, partie 4.8) : traduit une requête HTTP en un appel de service, et une
  * {@link ServiceException} en code HTTP. Aucune règle métier ici (réservation, rôles, seuils : voir server.service).
  * Threads (cours) : chaque requête est traitée par son propre thread « http-N » (new Thread(...).start()) ;
  * la classe est sans état modifiable, la cohérence des données est assurée par les services.
@@ -54,7 +54,7 @@ public class RestController {
     private static final int DEFAULT_HISTORY_LIMIT = 100;
     private static final int MAX_HISTORY_LIMIT = 1000;
     private static final int MAX_OUTAGE_SECONDS = 3600;
-    /** Commandes de pilotage acceptées par les agents (README §5.4). Remplie une fois, puis seulement lue. */
+    /** Commandes de pilotage acceptées par les agents (README, partie 5.4). Remplie une fois, puis seulement lue. */
     private static final Set<String> CONTROL_ACTIONS = new HashSet<>();
     /** Type MIME des fichiers du site, par extension. Remplie une fois, puis seulement lue. */
     private static final Map<String, String> MIME = new HashMap<>();
@@ -85,7 +85,7 @@ public class RestController {
     private final Path webRoot;
 
     private HttpServer http;
-    private int threadCount = 0;   // numéro du prochain thread http-N — protégé par synchronized(this)
+    private int threadCount = 0;   // numéro du prochain thread http-N, protégé par synchronized(this)
 
     /** Requête en cours de traitement : évite de passer cinq paramètres à chaque méthode de route. */
     private static class Req {

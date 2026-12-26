@@ -11,7 +11,6 @@ import java.rmi.registry.LocateRegistry;
  * Lance N threads qui tentent tous de réserver la même place au même moment.
  * Résultat attendu : 1 réservation acceptée, N-1 refusées.
  * Usage : java -cp out ma.parknet.client.TestConcurrenceReservations <host> <port> <parkingId> <place> <nbThreads>
- * Conforme au cours : new Thread(), wait()/notifyAll(), synchronized.
  */
 public class TestConcurrenceReservations {
 
@@ -45,7 +44,7 @@ public class TestConcurrenceReservations {
 
         TestState state = new TestState();
 
-        // Créer et démarrer N threads — conforme au cours
+        // Créer et démarrer N threads
         Thread[] threads = new Thread[n];
         for (int i = 0; i < n; i++) {
             final int num = i;

@@ -220,7 +220,7 @@ public class AuthService {
                 if (it.next().accountKey.equals(k)) it.remove();
             }
         }
-        // Hors du verrou : l'annulation attend la réponse de l'agent (règle README §6.3)
+        // Hors du verrou : l'annulation attend la réponse de l'agent (règle 3 du README, partie 6)
         reservations.cancelAllOf(a.username);
     }
 

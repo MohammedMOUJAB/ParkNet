@@ -13,7 +13,7 @@ import ma.parknet.server.model.HistoryType;
 
 /**
  * Historique des opérations.
- * Patron producteur / consommateur conforme au cours :
+ * Producteur / consommateur :
  *   - Les threads producteurs appellent add() → déposent dans une file en mémoire
  *     et réveillent le thread consommateur via notifyAll().
  *   - Le thread consommateur (history-writer) attend via wait() et écrit sur disque.
@@ -21,10 +21,10 @@ import ma.parknet.server.model.HistoryType;
 public class HistoryService {
     private static final DateTimeFormatter F = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    // File en mémoire — protégée par synchronized(this)
+    // File en mémoire, protégée par synchronized(this)
     private final Deque<HistoryEntry> entries = new ArrayDeque<>();
 
-    // File d'attente pour l'écriture disque — patron producteur/consommateur
+    // File d'attente pour l'écriture disque : patron producteur/consommateur
     // protégée par synchronized(toWrite)
     private final Deque<HistoryEntry> toWrite = new ArrayDeque<>();
 
@@ -57,14 +57,14 @@ public class HistoryService {
             }
         }
 
-        // Démarrage du thread consommateur — conforme au cours
+        // Démarrage du thread consommateur
         Thread writer = new Thread(new WriterThread(), "history-writer");
         writer.setDaemon(true);
         writer.start();
     }
 
     // ---------------------------------------------------------------------------
-    // Thread consommateur — écrit les entrées sur disque
+    // Thread consommateur : écrit les entrées sur disque
     // ---------------------------------------------------------------------------
     private class WriterThread implements Runnable {
         @Override public void run() {
@@ -72,7 +72,7 @@ public class HistoryService {
             while (true) {
                 List<HistoryEntry> batch = new ArrayList<>();
 
-                // Attendre qu'une entrée soit disponible — wait() / notifyAll() du cours
+                // Attendre qu'une entrée soit disponible
                 synchronized (toWrite) {
                     while (toWrite.isEmpty()) {
                         try {

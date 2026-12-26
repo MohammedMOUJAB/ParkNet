@@ -47,10 +47,10 @@ Les anciens noms anglais du serveur (`PENDING`, `CANCELLED`…) ont été rempla
 
 | Objet | Champs, dans cet ordre | Remarques |
 |---|---|---|
-| `ParkingInfo` (record) | `parkingId`, `name`, `city`, `address`, `totalPlaces`, `occupiedPlaces`, `availablePlaces`, `reservedPlaces`, `occupancyRate` (0 à 100), `status` (`ParkingStatus`), `threshold`, `lastSeen` (ms), `places` (chaîne `F/O/R/U`) | `occupancyRate` jamais `NaN` ni infini |
+| `ParkingInfo` | `parkingId`, `name`, `city`, `address`, `totalPlaces`, `occupiedPlaces`, `availablePlaces`, `reservedPlaces`, `occupancyRate` (0 à 100), `status` (`ParkingStatus`), `threshold`, `lastSeen` (ms), `places` (chaîne `F/O/R/U`) | `occupancyRate` jamais `NaN` ni infini |
 | `Reservation` | `id`, `parkingId`, `place`, `username`, `plate`, `status` (`ReservationStatus`), `createdAt`, `expiresAt` | |
-| `HistoryEntry` (record) | `time`, `type` (`HistoryType`), `parkingId`, `username`, `message` | |
-| `Alert` (record) | `time`, `type` (`HistoryType`), `parkingId`, `message`, `active` | |
+| `HistoryEntry` | `time`, `type` (`HistoryType`), `parkingId`, `username`, `message` | |
+| `Alert` | `time`, `type` (`HistoryType`), `parkingId`, `message`, `active` | |
 | `User` | `username`, `role` | `salt` et `hash` ne sortent **jamais** du serveur : `RestController` n'expose que `username` et `role` |
 
 ### Règles de forme

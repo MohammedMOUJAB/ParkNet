@@ -51,7 +51,7 @@ export function fmtShort(t: Instant): string {
 /** Pour trier : les dates illisibles passent en dernier. */
 export const timeValue = (t: Instant) => { const v = toDate(t).getTime(); return isNaN(v) ? 0 : v; };
 
-// ---------------------------------------------------------------- libellés (valeurs figées du README §3)
+// ---------------------------------------------------------------- libellés (valeurs figées du README, partie 3)
 
 /** « ParkNet Maarif » devient « Maarif » : le nom de l'application est déjà dans l'en-tête. */
 export const shortName = (p: ParkingInfo) => p.name.replace(/^ParkNet\s+/i, '') || p.name;

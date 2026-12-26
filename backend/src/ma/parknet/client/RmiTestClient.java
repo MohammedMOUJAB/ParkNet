@@ -11,8 +11,7 @@ import java.util.*;
 /**
  * Client Java de test RMI : démontre les services RMI depuis la console.
  * Inclut le test de concurrence (option 8) : N threads tentent de réserver
- * la même place simultanément — résultat attendu : 1 succès, N-1 refus.
- * Conforme au cours : new Thread(...).start(), wait()/notifyAll(), synchronized.
+ * la même place simultanément (résultat attendu : 1 succès, N-1 refus).
  */
 public class RmiTestClient {
     private final ParkNetRemote api;
@@ -98,7 +97,7 @@ public class RmiTestClient {
     }
 
     // ---------------------------------------------------------------------------
-    // Test de concurrence — conforme au cours : new Thread() + wait() / notifyAll()
+    // Test de concurrence
     // ---------------------------------------------------------------------------
 
     /** Objet partagé entre les threads du test de concurrence. */
@@ -130,7 +129,7 @@ public class RmiTestClient {
 
         RaceState state = new RaceState();
 
-        // Créer et démarrer N threads — conforme au cours
+        // Créer et démarrer N threads
         Thread[] threads = new Thread[n];
         for (int i = 0; i < n; i++) {
             final int num = i;

@@ -1,9 +1,9 @@
-// Tous les appels au serveur passent par ce fichier (README §5.6).
-// Une fonction par route du cadrage §4.8, nommée comme la méthode de service correspondante.
+// Tous les appels au serveur passent par ce fichier (README, partie 5.6).
+// Une fonction par route du cadrage, partie 4.8, nommée comme la méthode de service correspondante.
 
 export type Role = 'ADMIN' | 'USER';
 export type ParkingStatus = 'EN_LIGNE' | 'COMPLET' | 'ALERTE_SEUIL' | 'INACTIF';
-/** Enum ReservationStatus du serveur (README §3). */
+/** Enum ReservationStatus du serveur (README, partie 3). */
 export type ReservationStatus = 'EN_ATTENTE' | 'ACTIVE' | 'UTILISEE' | 'LIBEREE' | 'ANNULEE' | 'EXPIREE';
 /** F libre, O occupée (capteur), R réservée, U utilisée (réservation honorée). */
 export type PlaceState = 'F' | 'O' | 'R' | 'U';
