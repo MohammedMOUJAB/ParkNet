@@ -5,7 +5,7 @@ import ma.parknet.server.model.*;
 import ma.parknet.server.rmi.ParkNetRemote;
 import ma.parknet.server.service.ServiceException;
 
-import java.rmi.registry.LocateRegistry;
+import java.rmi.Naming;
 import java.util.*;
 
 /**
@@ -26,7 +26,7 @@ public class RmiTestClient {
     public static void main(String[] args) throws Exception {
         String host = args.length > 0 ? args[0] : "127.0.0.1";
         int port = args.length > 1 ? Integer.parseInt(args[1]) : 1099;
-        ParkNetRemote api = (ParkNetRemote) LocateRegistry.getRegistry(host, port).lookup("ParkNet");
+        ParkNetRemote api = (ParkNetRemote) Naming.lookup("rmi://" + host + ":" + port + "/ParkNet");
         String token = api.login("admin", System.getProperty("password", "admin123"));
         System.out.println("Connecté au service RMI ParkNet (" + host + ":" + port + ")");
         new RmiTestClient(api, token).menu();

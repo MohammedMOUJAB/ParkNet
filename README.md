@@ -79,7 +79,7 @@ Le projet applique les trois parties du cours : **threads et synchronisation**, 
 |---|---|---|
 | Interface `Remote` | La liste des méthodes que le client peut appeler à distance. Chacune déclare `RemoteException`. | [`ParkNetRemote`](backend/src/ma/parknet/server/rmi/ParkNetRemote.java) |
 | `UnicastRemoteObject` | L'objet qui reçoit les appels, côté serveur. | [`ParkNetRemoteImpl`](backend/src/ma/parknet/server/rmi/ParkNetRemoteImpl.java) |
-| Registre | L'annuaire. Le serveur y inscrit l'objet sous le nom `ParkNet` (`rebind`). Le client le demande (`lookup`) et reçoit un stub. Ensuite, ses appels vont directement à l'objet, sans passer par le registre. | [`CentralServer`](backend/src/ma/parknet/server/CentralServer.java) et [`RmiTestClient`](backend/src/ma/parknet/client/RmiTestClient.java) |
+| Registre | L'annuaire. Le serveur y inscrit l'objet sous le nom `ParkNet` (`Naming.rebind`). Le client le demande (`Naming.lookup`) et reçoit un stub. Ensuite, ses appels vont directement à l'objet, sans passer par le registre. | [`CentralServer`](backend/src/ma/parknet/server/CentralServer.java) et [`RmiTestClient`](backend/src/ma/parknet/client/RmiTestClient.java) |
 | `Serializable` | Les objets renvoyés au client sont copiés à travers le réseau. | [`Reservation`](backend/src/ma/parknet/server/model/Reservation.java), [`ParkingInfo`](backend/src/ma/parknet/server/model/ParkingInfo.java), [`HistoryEntry`](backend/src/ma/parknet/server/model/HistoryEntry.java) |
 
 ### Vérifier que ça marche
