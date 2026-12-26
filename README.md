@@ -29,6 +29,67 @@ Ouvrir ensuite `http://localhost:8080`. S'il n'existe aucun compte, le serveur c
 | « Un agent avec l'identifiant … est déjà connecté » | l'agent est lancé deux fois |
 | Parking `INACTIF` | l'agent est arrêté ou en panne simulée |
 
+## Le cours dans ParkNet
+
+Le projet applique les trois parties du cours : **threads et synchronisation**, **sockets**, **RMI**. Pour chaque notion, les tableaux disent à quoi elle sert ici et où la lire dans le code.
+
+### Un exemple complet : une réservation
+
+1. Un utilisateur demande la place 12. Un thread du serveur s'occupe de sa demande.
+2. Ce thread **prend le verrou**, vérifie que la place est libre et que la voiture n'a pas déjà une réservation, inscrit la réservation, puis **rend le verrou**.
+3. Il envoie l'ordre `SET_PLACE` à l'agent **par TCP**, puis s'endort avec `wait()`, 3 s au plus.
+4. Chez l'agent, le thread `tcp-reader` reçoit l'ordre. Dans une méthode `synchronized`, il vérifie que la place est vraiment libre et la marque réservée. Il répond `ACK`.
+5. Au serveur, le thread qui écoute cet agent reçoit la réponse et réveille le premier thread avec `notifyAll()`.
+6. Si l'agent accepte, la réservation devient active. S'il refuse ou ne répond pas, la place est rendue et l'utilisateur reçoit une erreur.
+
+**À retenir** : on prend le verrou pour vérifier et inscrire, on le rend, puis on attend l'agent. Garder le verrou pendant l'attente bloquerait toutes les réservations jusqu'à 3 s.
+
+### Threads
+
+| Notion | À quoi elle sert ici | Où |
+|---|---|---|
+| `Runnable` et `start()` | Un thread par tâche. Lire le réseau bloque : le thread qui attend un message ne peut rien faire d'autre. | [`ParkingAgent.spawn()`](backend/src/ma/parknet/agent/ParkingAgent.java) : 4 threads par agent |
+| Un thread par client | Après `accept()`, chaque agent connecté a son propre thread. Un agent lent ne gêne pas les autres. | [`TcpServer.run()`](backend/src/ma/parknet/server/network/TcpServer.java) |
+| `volatile` | Quand un thread met `running` à `false`, les autres le voient tout de suite et sortent de leur boucle. | [`AgentState`](backend/src/ma/parknet/agent/AgentState.java) |
+| `interrupt()` et `join()` | Arrêt propre de l'agent : `interrupt()` réveille les threads endormis, `join()` attend qu'ils aient fini. | [`ParkingAgent.stop()`](backend/src/ma/parknet/agent/ParkingAgent.java) |
+| `setDaemon(true)` | Ces threads n'empêchent pas le programme de se terminer. À appeler avant `start()`. | [`ParkingAgent.spawn()`](backend/src/ma/parknet/agent/ParkingAgent.java) |
+| `ThreadGroup` et `setPriority()` | Les 4 threads de l'agent sont interrompus en un seul appel. La simulation a une priorité plus basse que le réseau. | [`ParkingAgent`](backend/src/ma/parknet/agent/ParkingAgent.java) |
+
+### Synchronisation
+
+| Notion | À quoi elle sert ici | Où |
+|---|---|---|
+| `ReentrantLock` | Deux personnes ne peuvent pas réserver la même place. `unlock()` est dans un `finally` : le verrou est rendu même en cas d'erreur. | [`ReservationService.reserve()`](backend/src/ma/parknet/server/service/ReservationService.java) |
+| `synchronized` | Chez l'agent, une voiture simulée et une réservation ne peuvent pas prendre la même place. | [`ParkingLot.apply()`](backend/src/ma/parknet/agent/ParkingLot.java) |
+| `wait()` et `notifyAll()` | Attendre la réponse de l'agent. `wait()` est dans un `while` : au réveil, le thread revérifie que la réponse est bien arrivée. | [`TcpServer`](backend/src/ma/parknet/server/network/TcpServer.java), `AgentHandler.request()` |
+| Producteur / consommateur avec `Condition` | La simulation dépose des événements dans une file, `tcp-writer` les envoie. File vide : il dort avec `await()`, et `signalAll()` le réveille. | [`EventOutbox`](backend/src/ma/parknet/agent/EventOutbox.java) |
+| Producteur / consommateur avec `wait()` | Les services déposent l'historique dans une file, un seul thread l'écrit sur le disque. Un disque lent ne bloque personne. | [`HistoryService`](backend/src/ma/parknet/server/service/HistoryService.java) |
+
+### Sockets
+
+| Notion | À quoi elle sert ici | Où |
+|---|---|---|
+| UDP | L'agent envoie l'état de ses places toutes les 2 s. Un paquet perdu n'est pas grave : le suivant le remplace. | [`UdpSenderThread`](backend/src/ma/parknet/agent/UdpSenderThread.java) vers [`UdpServer`](backend/src/ma/parknet/server/network/UdpServer.java) |
+| TCP | Les ordres, les réponses et les événements. Aucun ne doit se perdre. | [`TcpReaderThread`](backend/src/ma/parknet/agent/TcpReaderThread.java) et [`TcpServer`](backend/src/ma/parknet/server/network/TcpServer.java) |
+| Flux de texte | Une ligne = un message. `readLine()` attend une ligne ; `PrintWriter`, avec `autoFlush`, l'envoie tout de suite. | [`TcpLink`](backend/src/ma/parknet/agent/TcpLink.java) et [`TcpReaderThread`](backend/src/ma/parknet/agent/TcpReaderThread.java) |
+
+### RMI
+
+| Notion | À quoi elle sert ici | Où |
+|---|---|---|
+| Interface `Remote` | La liste des méthodes que le client peut appeler à distance. Chacune déclare `RemoteException`. | [`ParkNetRemote`](backend/src/ma/parknet/server/rmi/ParkNetRemote.java) |
+| `UnicastRemoteObject` | L'objet qui reçoit les appels, côté serveur. | [`ParkNetRemoteImpl`](backend/src/ma/parknet/server/rmi/ParkNetRemoteImpl.java) |
+| Registre | L'annuaire. Le serveur y inscrit l'objet sous le nom `ParkNet` (`rebind`). Le client le demande (`lookup`) et reçoit un stub. Ensuite, ses appels vont directement à l'objet, sans passer par le registre. | [`CentralServer`](backend/src/ma/parknet/server/CentralServer.java) et [`RmiTestClient`](backend/src/ma/parknet/client/RmiTestClient.java) |
+| `Serializable` | Les objets renvoyés au client sont copiés à travers le réseau. | [`Reservation`](backend/src/ma/parknet/server/model/Reservation.java), [`ParkingInfo`](backend/src/ma/parknet/server/model/ParkingInfo.java), [`HistoryEntry`](backend/src/ma/parknet/server/model/HistoryEntry.java) |
+
+### Vérifier que ça marche
+
+Option 8 du client RMI : 50 threads demandent la même place au même moment. Résultat attendu : **1 réservation acceptée, 49 refusées**.
+
+### Ce qui n'est pas dans le cours
+
+Le site web (React), l'API REST et le format JSON. Le site passe par les mêmes services que le client RMI : les règles de réservation ne sont écrites qu'une fois.
+
 ---
 
 > **La suite est la convention de l'équipe.** Tout le code doit la respecter. Pour changer une règle, ouvrir une issue et obtenir l'accord des 3 lots.
@@ -45,7 +106,7 @@ parknet/
 ├─ docs/
 │   ├─ DOCUMENT_CADRAGE.md        Architecture et contrats
 │   ├─ CHARTE_INTERFACE_B_C.md    Vocabulaire et formes entre serveur et web
-│   └─ rapport/                   Rapport (Word, PDF), présentation, captures, diagrammes
+│   └─ rapport/                   Rapport, guide, scénarios de tests, présentation, captures, diagrammes
 ├─ config/
 │   ├─ server.properties
 │   └─ agents/parking01..04.properties
@@ -56,7 +117,7 @@ parknet/
 │   ├─ server/
 │   │   ├─ CentralServer.java     Point d'entrée du serveur
 │   │   ├─ model/                 Parking, ParkingInfo, Reservation,
-│   │   │                         HistoryEntry, Alert, User, enums (Serializable) [PARTAGÉ]
+│   │   │                         HistoryEntry, Alert, User, enums             [PARTAGÉ]
 │   │   ├─ network/               UdpServer, TcpServer                         [LOT B]
 │   │   ├─ service/               ParkingService, ReservationService, AuthService,
 │   │   │                         HistoryService, NotificationService,
@@ -234,14 +295,16 @@ Les Lots A et B ne partagent aucune classe métier : ils communiquent seulement 
 
 Personne n'écrit une chaîne comme `"SET_PLACE"` ou un caractère comme `'F'` en dur : on utilise `Protocol`.
 
-### 5.3 `server/model/` (partagé, tout est `Serializable`)
+### 5.3 `server/model/` (partagé)
+
+Ces classes sont `Serializable` : elles peuvent être envoyées par RMI. `Parking` n'est pas dans le tableau : il garde l'état d'un parking à l'intérieur du serveur, n'en sort jamais et n'est pas `Serializable`.
 
 | Classe | Champs |
 |---|---|
-| `ParkingInfo` (record) | `parkingId`, `name`, `city`, `address`, `totalPlaces`, `occupiedPlaces`, `availablePlaces`, `reservedPlaces`, `occupancyRate` (0 à 100), `status` (`ParkingStatus`), `threshold`, `lastSeen` (ms), `places` (chaîne `F/O/R/U`) |
+| `ParkingInfo` | `parkingId`, `name`, `city`, `address`, `totalPlaces`, `occupiedPlaces`, `availablePlaces`, `reservedPlaces`, `occupancyRate` (0 à 100), `status` (`ParkingStatus`), `threshold`, `lastSeen` (ms), `places` (chaîne `F/O/R/U`) |
 | `Reservation` | `id`, `parkingId`, `place`, `username`, `plate`, `status` (`ReservationStatus`), `createdAt`, `expiresAt` |
-| `HistoryEntry` (record) | `time`, `type` (`HistoryType`), `parkingId`, `username`, `message` |
-| `Alert` (record) | `time`, `type` (`HistoryType`), `parkingId`, `message`, `active` (règle de la partie 3) |
+| `HistoryEntry` | `time`, `type` (`HistoryType`), `parkingId`, `username`, `message` |
+| `Alert` | `time`, `type` (`HistoryType`), `parkingId`, `message`, `active` (règle de la partie 3) |
 | `User` | `username`, `role` (`Role`). Le hash du mot de passe ne sort jamais du serveur |
 | Enums | `Role`, `ParkingStatus`, `ReservationStatus`, `HistoryType` : quatre fichiers de premier niveau dans `server/model/`, pas d'enum imbriqué dans `User` ou `Reservation`. Valeurs exactement celles de la partie 3 |
 | `ServiceException` | `extends Exception`, `int status` (codes de la partie 4) + message lisible. Située dans `server/service`, propriétaire Lot B |
@@ -292,7 +355,8 @@ Internes au Lot B, que personne d'autre n'appelle : `UdpServer`, `TcpServer` (et
 
 1. Toute donnée partagée entre threads est protégée : méthodes `synchronized`, `ReentrantLock` ou collection concurrente.
 2. Un drapeau lu par un autre thread est `volatile`.
-3. **Jamais de verrou tenu pendant une opération réseau** (envoi TCP, attente d'ACK, appel RMI).
+3. **Jamais de verrou sur les données pendant une opération réseau** (envoi d'un ordre, attente d'ACK, appel RMI). Sinon, un agent lent bloquerait tout le monde.
+   **Une seule exception : `send()`**, dans `TcpServer` et `TcpLink`. Cette méthode garde un verrou le temps d'écrire une ligne TCP. Sans lui, deux threads qui écrivent en même temps sur la même connexion mélangeraient leurs messages. Ce verrou est propre à chaque connexion : il ne bloque pas les autres agents.
 4. **Un verrou par parking** pour l'état des places (`Parking`, `ParkingLot`). Exception : `ReservationService` a un seul verrou pour ses listes, car il ne protège que des accès mémoire très courts.
 5. `lock()` est toujours suivi de `try { ... } finally { unlock(); }`.
 6. `wait()` est toujours dans un `while`.

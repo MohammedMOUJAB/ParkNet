@@ -16,7 +16,7 @@ import ma.parknet.server.model.*;
  *      dans une méthode synchronized, que le capteur voit toujours la place libre.
  * Sous le même verrou : un véhicule n'a qu'une réservation en cours, tous parkings confondus.
  *
- * Le verrou ne protège que la mémoire : aucun envoi réseau n'est fait en le tenant (règle README §6.3).
+ * Le verrou ne protège que la mémoire : aucun envoi réseau n'est fait en le tenant (règle 3 du README, partie 6).
  * Toute opération qui attend l'agent suit trois temps : marquer sous verrou, envoyer hors verrou,
  * valider sous verrou.
  * Appelée par les threads RMI, REST et watchdog.
@@ -86,7 +86,7 @@ public class ReservationService {
                 parkingId, place, username, plate, now, now + ttlMs);
         String k = key(parkingId, place);
 
-        // Verrouillage atomique côté serveur — un seul thread peut réserver la même place,
+        // Verrouillage atomique côté serveur : un seul thread peut réserver la même place,
         // et un seul peut réserver pour le même véhicule
         Reservation sameVehicle = null;
         lock.lock();
@@ -102,7 +102,7 @@ public class ReservationService {
 
         boolean confirmed = false;
         try {
-            // Confirmation côté agent (hors verrou) — vérifie que la place est physiquement libre
+            // Confirmation côté agent (hors verrou) : vérifie que la place est physiquement libre
             agents.sendPlaceOrder(parkingId, Protocol.ACTION_RESERVE, place);
             confirmed = true;
         } finally {
@@ -277,7 +277,7 @@ public class ReservationService {
         history.addEntry(type, r.parkingId, by, message);
     }
 
-    /** Réservations actives bloquant une place — utilisées pour la resynchronisation des agents. */
+    /** Réservations actives bloquant une place : utilisées pour la resynchronisation des agents. */
     public List<Reservation> activeFor(String parkingId) {
         List<Reservation> out = new ArrayList<>();
         lock.lock();

@@ -7,12 +7,12 @@ import ma.parknet.server.model.HistoryType;
 
 /**
  * Alertes (parking complet, seuil dépassé, agent inactif, anomalie...).
- * Le site web les lit par polling (GET /api/alerts toutes les 2 s) : aucun abonné à prévenir (README §4, écart 8).
+ * Le site web les lit par polling (GET /api/alerts toutes les 2 s) : aucun abonné à prévenir (README, partie 4, écart 8).
  * Appelé par les threads watchdog, tcp-* et udp-receiver ; lu par les threads http-* et RMI.
  */
 public class NotificationService {
 
-    // Dernières alertes (au plus alerts.memory.max), la plus récente en tête — protégé par synchronized(this)
+    // Dernières alertes (au plus alerts.memory.max), la plus récente en tête, protégé par synchronized(this)
     private final List<Alert> recent = new ArrayList<>();
 
     private final SettingsService settings;   // nombre d'alertes gardées en mémoire (alerts.memory.max)
@@ -28,7 +28,7 @@ public class NotificationService {
     public void publishAlert(HistoryType type, String parkingId, String message) {
         int max = settings.get(SettingsService.ALERTS_MEMORY_MAX);
         synchronized (this) {
-            // Une alerte de fin désactive l'alerte de début encore active pour ce parking (README §3).
+            // Une alerte de fin désactive l'alerte de début encore active pour ce parking (README, partie 3).
             // Alert est immuable : on remplace l'objet par une copie avec active = false.
             HistoryType start = startOf(type);
             if (start != null) {

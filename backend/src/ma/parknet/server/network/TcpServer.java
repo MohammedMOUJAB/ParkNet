@@ -49,7 +49,7 @@ public class TcpServer implements Runnable, AgentGateway {
             try {
                 Socket s = server.accept();
                 AgentHandler handler = new AgentHandler(s);
-                // Un thread dédié par agent connecté — conforme au cours
+                // Un thread dédié par agent connecté
                 Thread t = new Thread(handler, "tcp-" + s.getPort());
                 t.start();
             } catch (IOException e) {
@@ -80,7 +80,7 @@ public class TcpServer implements Runnable, AgentGateway {
 
     // ---------------------------------------------------------------------------
     // Objet représentant une requête en attente d'ACK de l'agent.
-    // Remplace CompletableFuture — utilise wait() / notifyAll() du cours.
+    // Le thread qui a envoyé l'ordre dort sur cet objet avec wait() ; notifyAll() le réveille.
     // ---------------------------------------------------------------------------
     private static class AckWaiter {
         final long reqId;
@@ -92,36 +92,35 @@ public class TcpServer implements Runnable, AgentGateway {
 
     // ---------------------------------------------------------------------------
     // AgentHandler : gère la connexion TCP d'un agent.
-    // Implémente Runnable pour être passé à new Thread() — conforme au cours.
+    // Tourne dans son propre thread (Runnable).
     // ---------------------------------------------------------------------------
     private class AgentHandler implements Runnable {
         private final Socket socket;
         private PrintWriter out;
         private String parkingId;
 
-        // Instant où cette connexion a pris la place du parking dans connections — protégé par synchronized(connections)
+        // Instant où cette connexion a pris la place du parking dans connections, protégé par synchronized(connections)
         private long registeredAt;
 
-        // Compteur de requêtes — protégé par synchronized(this)
+        // Compteur de requêtes, protégé par synchronized(this)
         private long nextReq = 0;
 
-        // Map des requêtes en attente d'ACK — protégée par synchronized(pending)
+        // Map des requêtes en attente d'ACK, protégée par synchronized(pending)
         private final Map<Long, AckWaiter> pending = new HashMap<>();
 
-        // true dès que la connexion est fermée — protégé par synchronized(pending)
+        // true dès que la connexion est fermée, protégé par synchronized(pending)
         private boolean closed = false;
 
         AgentHandler(Socket socket) { this.socket = socket; }
 
-        /** Envoie un message JSON à l'agent — synchronized pour éviter l'entrelacement. */
+        /** Envoie un message JSON à l'agent : synchronized pour éviter l'entrelacement. */
         synchronized void send(Map<String, Object> msg) {
             out.println(Json.stringify(msg));
         }
 
         /**
          * Envoie un ordre SET_PLACE à l'agent et attend son ACK (agent.ack.timeout.ms, 3 s par défaut).
-         * Utilise wait() / notifyAll() — conforme au cours.
-         * Règle README §6.3 : pas de verrou tenu pendant l'attente réseau.
+         * Aucun verrou sur les données n'est gardé pendant l'attente.
          */
         void request(String action, int place) throws ServiceException {
             // 1. Générer un identifiant unique pour cette requête
@@ -144,7 +143,7 @@ public class TcpServer implements Runnable, AgentGateway {
                         "action", action,
                         "place", place));
 
-                // 4. Attendre la réponse (délai réglable) — wait() libère le verrou pendant l'attente
+                // 4. Attendre la réponse (délai réglable) : wait() libère le verrou pendant l'attente
                 long deadline = System.currentTimeMillis() + settings.get(SettingsService.AGENT_ACK_TIMEOUT_MS);
                 Map<String, Object> response;
                 synchronized (waiter) {
@@ -178,7 +177,7 @@ public class TcpServer implements Runnable, AgentGateway {
             }
         }
 
-        /** Boucle principale de la connexion agent — tourne dans son propre thread. */
+        /** Boucle principale de la connexion agent : tourne dans son propre thread. */
         @Override public void run() {
             try {
                 BufferedReader in = new BufferedReader(
@@ -277,7 +276,7 @@ public class TcpServer implements Runnable, AgentGateway {
                     connections.put(id, this);
                 }
             }
-            // Envoi hors du verrou connections (règle README §6.3)
+            // Envoi hors du verrou connections (règle 3 du README, partie 6)
             if (!accepted) {
                 send(Json.obj("type", Protocol.TYPE_REJECTED,
                         "reason", "Un agent avec l'identifiant " + id + " est déjà connecté"));

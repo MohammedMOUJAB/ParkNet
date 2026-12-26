@@ -25,8 +25,7 @@ public class ParkingService {
     }
 
     /**
-     * Démarre le thread watchdog — conforme au cours :
-     * implements Runnable + new Thread(...).start() + volatile boolean running + Thread.sleep().
+     * Démarre le thread watchdog, qui surveille les agents et les réservations expirées.
      */
     public void start(ReservationService reservations) {
         this.reservations = reservations;
@@ -36,7 +35,7 @@ public class ParkingService {
     }
 
     // ---------------------------------------------------------------------------
-    // Thread Watchdog — surveillance périodique (période réglable : watchdog.period.ms)
+    // Thread Watchdog : surveillance périodique (période réglable : watchdog.period.ms)
     // ---------------------------------------------------------------------------
     private class WatchdogThread implements Runnable {
         private volatile boolean running = true;
@@ -138,7 +137,7 @@ public class ParkingService {
     }
 
     /**
-     * Correspondance événement agent -> type d'historique (README §3) :
+     * Correspondance événement agent -> type d'historique (README, partie 3) :
      * ENTRY -> ENTREE, EXIT -> SORTIE, FULL -> COMPLET, SPACE_AVAILABLE -> PLACES_DISPONIBLES, ANOMALY -> ANOMALIE.
      */
     public void onAgentEvent(String id, String type, String message) {
@@ -153,7 +152,7 @@ public class ParkingService {
         } else if (Protocol.EVENT_ANOMALY.equals(type)) {
             event(HistoryType.ANOMALIE, id, message);
         } else {
-            // Hors contrat : journalisé, jamais rangé dans l'historique (charte B/C §2)
+            // Hors contrat : journalisé, jamais rangé dans l'historique (charte B/C, partie 2)
             Log.info("Événement inconnu de " + id + " ignoré : " + type);
         }
     }
@@ -197,7 +196,7 @@ public class ParkingService {
                 t != null ? t : settings.get(SettingsService.ALERT_THRESHOLD), p.getLastSeen(), new String(places));
     }
 
-    /** Priorité d'affichage (README §3) : INACTIF > COMPLET > ALERTE_SEUIL > EN_LIGNE. */
+    /** Priorité d'affichage (README, partie 3) : INACTIF > COMPLET > ALERTE_SEUIL > EN_LIGNE. */
     private static ParkingStatus statusOf(boolean online, int free, boolean alerting) {
         if (!online) return ParkingStatus.INACTIF;
         if (free == 0) return ParkingStatus.COMPLET;

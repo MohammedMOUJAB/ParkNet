@@ -2,7 +2,7 @@ package ma.parknet.server.model;
 
 import java.io.Serializable;
 
-/** Vue d'un parking envoyée aux clients (REST et RMI). Champs du README §5.3. */
+/** Vue d'un parking envoyée aux clients (REST et RMI). Champs du README, partie 5.3. */
 public class ParkingInfo implements Serializable {
     private static final long serialVersionUID = 1L;
 

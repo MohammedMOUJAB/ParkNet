@@ -3,7 +3,7 @@ package ma.parknet.server.model;
 import java.io.Serializable;
 
 /**
- * Une alerte. active (README §3) : COMPLET jusqu'à PLACES_DISPONIBLES,
+ * Une alerte. Le champ active (README, partie 3) reste vrai : COMPLET jusqu'à PLACES_DISPONIBLES,
  * ALERTE_SEUIL jusqu'à ALERTE_SEUIL_LEVEE, AGENT_INACTIF jusqu'à AGENT_RECONNECTE.
  * ANOMALIE est ponctuelle : jamais active.
  */
